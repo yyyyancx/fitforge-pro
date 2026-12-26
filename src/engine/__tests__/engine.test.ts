@@ -1,0 +1,371 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_EXERCISES, SUBSTITUTION_CATALOG } from '../../data/exercises';
+import type { WorkoutLog } from '../../types/schema';
+import {
+  autoregulateNextSet,
+  calcE1RM,
+  calcNextPrescription,
+  calcPlatesPerSide,
+  calcWarmupRamp,
+  calcWeeklyMuscleVolume,
+  compute10DayReview,
+  computeReadiness,
+  evaluateDeloadTriggers,
+  migrateFromV2ToV3,
+  roundToStep,
+  validateAppStateV3,
+} from '../algorithms';
+
+const bench = DEFAULT_EXERCISES.find((e) => e.id === 'barbell_bench_press')!;
+const pullup = DEFAULT_EXERCISES.find((e) => e.id === 'weighted_pullup')!;
+
+describe('FitForge Pro v3.0 — 12 条必过核心单测矩阵', () => {
+  it('1) roundToStep(61.23, 2.5) → 60；roundToStep(61.26, 2.5) → 62.5', () => {
+    expect(roundToStep(61.23, 2.5)).toBe(60);
+    expect(roundToStep(61.26, 2.5)).toBe(62.5);
+  });
+
+  it('2) calcPlatesPerSide(100, 20) → { plates: [20, 20], remainderKg: 0 }', () => {
+    const res = calcPlatesPerSide(100, 20);
+    expect(res.plates).toEqual([20, 20]);
+    expect(res.remainderKg).toBe(0);
+  });
+
+  it('3) calcPlatesPerSide(67.5, 20) → { plates: [20, 2.5, 1.25], remainderKg: 0 }', () => {
+    const res = calcPlatesPerSide(67.5, 20);
+    expect(res.plates).toEqual([20, 2.5, 1.25]);
+    expect(res.remainderKg).toBe(0);
+  });
+
+  it('4) calcWarmupRamp(100, 2.5) → [40kg×8, 60kg×5, 80kg×3, 90kg×1]', () => {
+    const ramp = calcWarmupRamp(100, 2.5);
+    expect(ramp.map((s) => ({ weightKg: s.weightKg, reps: s.reps }))).toEqual([
+      { weightKg: 40, reps: 8 },
+      { weightKg: 60, reps: 5 },
+      { weightKg: 80, reps: 3 },
+      { weightKg: 90, reps: 1 },
+    ]);
+  });
+
+  it('5) calcE1RM(100, 1) → { epley: 100, brzycki: 100, average: 100 }', () => {
+    expect(calcE1RM(100, 1)).toEqual({ epley: 100, brzycki: 100, average: 100 });
+  });
+
+  it('6) calcE1RM(100, 5) → Epley≈116.67, Brzycki≈112.50, average≈114.58', () => {
+    const res = calcE1RM(100, 5);
+    expect(res.epley).toBeCloseTo(116.67, 2);
+    expect(res.brzycki).toBeCloseTo(112.5, 2);
+    expect(res.average).toBeCloseTo(114.58, 2);
+  });
+
+  it('7) computeReadiness(consecutiveTrainDays=4) → status === "REST_SHIFT"', () => {
+    const res = computeReadiness(
+      { sleepHours: 8, soreness: 2, stress: 2, painJoints: [], consecutiveTrainDays: 4 },
+      DEFAULT_EXERCISES
+    );
+    expect(res.status).toBe('REST_SHIFT');
+  });
+
+  it('8) computeReadiness(sleep=5, soreness=4, stress=4, painJoints=["shoulder"]) → RED 且卧推推荐无 shoulder 替代动作', () => {
+    const res = computeReadiness(
+      { sleepHours: 5, soreness: 4, stress: 4, painJoints: ['shoulder'], consecutiveTrainDays: 2 },
+      DEFAULT_EXERCISES
+    );
+    expect(res.status).toBe('RED');
+    const swapId = res.recommendedSwaps['barbell_bench_press'];
+    expect(swapId).toBeTruthy();
+    const swapDef =
+      DEFAULT_EXERCISES.find((e) => e.id === swapId) ?? SUBSTITUTION_CATALOG[swapId!];
+    expect(swapDef).toBeDefined();
+    expect(swapDef.stressJoints).not.toContain('shoulder');
+  });
+
+  it('9) calcNextPrescription（3 组均 10 次满 repMax=10、RIR<=targetRir、stepKg=2.5）→ nextWeight = lastWeight + 2.5, targetReps = repMin', () => {
+    const workouts: WorkoutLog[] = [
+      {
+        sessionId: 'w1',
+        date: '2026-12-20',
+        dayType: 'push',
+        startedAt: '2026-12-20T10:00:00Z',
+        completedAt: '2026-12-20T11:00:00Z',
+        readinessStatus: 'GREEN',
+        totalVolumeKg: 2400,
+        prCount: 0,
+        exerciseLogs: [
+          {
+            exerciseId: 'barbell_bench_press',
+            sets: [
+              { setNumber: 1, type: 'working', weightKg: 80, reps: 10, rir: 2, completed: true },
+              { setNumber: 2, type: 'working', weightKg: 80, reps: 10, rir: 2, completed: true },
+              { setNumber: 3, type: 'working', weightKg: 80, reps: 10, rir: 1, completed: true },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const res = calcNextPrescription({ exercise: bench, workouts });
+    expect(res.nextWeightKg).toBe(82.5);
+    expect(res.targetReps).toBe(bench.repMin);
+    expect(res.action).toBe('increase_weight');
+  });
+
+  it('10) calcNextPrescription（连续 3 次 80kg 停滞无增长）→ nextWeight = 72.5, resetTriggered = true', () => {
+    const makeLog = (date: string): WorkoutLog => ({
+      sessionId: `w_${date}`,
+      date,
+      dayType: 'push',
+      startedAt: `${date}T10:00:00Z`,
+      completedAt: `${date}T11:00:00Z`,
+      readinessStatus: 'GREEN',
+      totalVolumeKg: 1920,
+      prCount: 0,
+      exerciseLogs: [
+        {
+          exerciseId: 'barbell_bench_press',
+          sets: [
+            { setNumber: 1, type: 'working', weightKg: 80, reps: 8, rir: 1, completed: true },
+            { setNumber: 2, type: 'working', weightKg: 80, reps: 8, rir: 1, completed: true },
+            { setNumber: 3, type: 'working', weightKg: 80, reps: 7, rir: 0, completed: true },
+          ],
+        },
+      ],
+    });
+
+    const workouts = [makeLog('2026-12-05'), makeLog('2026-12-10'), makeLog('2026-12-15')];
+    const res = calcNextPrescription({ exercise: bench, workouts });
+    expect(res.nextWeightKg).toBe(72.5);
+    expect(res.resetTriggered).toBe(true);
+    expect(res.action).toBe('reset');
+  });
+
+  it('11) calcNextPrescription（仅替代动作有历史）→ 历史严格隔离，不混入原动作处方', () => {
+    const workouts: WorkoutLog[] = [
+      {
+        sessionId: 'w_sub',
+        date: '2026-12-20',
+        dayType: 'push',
+        startedAt: '2026-12-20T10:00:00Z',
+        completedAt: '2026-12-20T11:00:00Z',
+        readinessStatus: 'GREEN',
+        totalVolumeKg: 1800,
+        prCount: 0,
+        exerciseLogs: [
+          {
+            exerciseId: 'incline_db_press',
+            substitutedFromId: 'barbell_bench_press',
+            sets: [
+              { setNumber: 1, type: 'working', weightKg: 30, reps: 12, rir: 1, completed: true },
+              { setNumber: 2, type: 'working', weightKg: 30, reps: 12, rir: 1, completed: true },
+              { setNumber: 3, type: 'working', weightKg: 30, reps: 12, rir: 1, completed: true },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const res = calcNextPrescription({ exercise: bench, workouts });
+    expect(res.action).toBe('initial');
+    expect(res.nextWeightKg).toBe(bench.defaultWeightKg);
+  });
+
+  it('12) calcWeeklyMuscleVolume（卧推 4 组）→ 胸 +4.0、三角肌前束 +2.0、肱三头肌外侧头 +2.0', () => {
+    const refMs = Date.parse('2026-12-25T12:00:00Z');
+    const workouts: WorkoutLog[] = [
+      {
+        sessionId: 'w_vol',
+        date: '2026-12-23',
+        dayType: 'push',
+        startedAt: '2026-12-23T10:00:00Z',
+        completedAt: '2026-12-23T11:00:00Z',
+        readinessStatus: 'GREEN',
+        totalVolumeKg: 2400,
+        prCount: 0,
+        exerciseLogs: [
+          {
+            exerciseId: 'barbell_bench_press',
+            sets: [
+              { setNumber: 1, type: 'working', weightKg: 75, reps: 8, rir: 2, completed: true },
+              { setNumber: 2, type: 'working', weightKg: 75, reps: 8, rir: 2, completed: true },
+              { setNumber: 3, type: 'working', weightKg: 75, reps: 8, rir: 2, completed: true },
+              { setNumber: 4, type: 'working', weightKg: 75, reps: 7, rir: 1, completed: true },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const report = calcWeeklyMuscleVolume(workouts, DEFAULT_EXERCISES, refMs);
+    expect(report.byGroup.chest.effectiveSets).toBe(4.0);
+    expect(report.byMuscle.chest_mid).toBe(4.0);
+    expect(report.byMuscle.chest_upper).toBe(4.0);
+    expect(report.byMuscle.delt_ant).toBe(2.0);
+    expect(report.byMuscle.triceps_lat).toBe(2.0);
+  });
+});
+
+describe('FitForge Pro v3.0 — 附加核心算法与数据迁移单测', () => {
+  it('autoregulateNextSet（RIR 偏低触发 -5% 减重与延长休息 +30s）', () => {
+    const res = autoregulateNextSet({
+      weightKg: 80,
+      reps: 7,
+      rir: 0,
+      repMin: 6,
+      repMax: 10,
+      targetRir: 2,
+      stepKg: 2.5,
+      restSeconds: 150,
+    });
+    expect(res.action).toBe('reduce_load');
+    expect(res.suggestedWeightKg).toBe(75); // roundToStep(76, 2.5) = 75
+    expect(res.suggestedRestSeconds).toBe(180);
+  });
+
+  it('evaluateDeloadTriggers（3 触发器命中 2 条返回 shouldDeload: true）', () => {
+    const res = evaluateDeloadTriggers({
+      currentWeek: 3,
+      coreE1rmDropStreak: 2,
+      redDaysLast7: 2,
+      avgSleepLast7: 7.2,
+      painReportsLast10: 0,
+      rirDriftLast10: 0.5,
+    });
+    expect(res.triggeredCount).toBe(2);
+    expect(res.shouldDeload).toBe(true);
+  });
+
+  it('compute10DayReview（腰围降且 e1RM 升返回保持当前热量建议）', () => {
+    const refMs = Date.parse('2026-12-25T12:00:00Z');
+    const res = compute10DayReview({
+      referenceTimeMs: refMs,
+      bodyMetrics: [
+        { date: '2026-12-16', waistCm: 81.8 },
+        { date: '2026-12-25', waistCm: 81.2 },
+      ],
+      workouts: [
+        {
+          sessionId: 'prev',
+          date: '2026-12-10',
+          dayType: 'push',
+          startedAt: '2026-12-10T10:00:00Z',
+          completedAt: '2026-12-10T11:00:00Z',
+          readinessStatus: 'GREEN',
+          totalVolumeKg: 2000,
+          prCount: 0,
+          exerciseLogs: [
+            {
+              exerciseId: 'barbell_bench_press',
+              sets: [
+                { setNumber: 1, type: 'working', weightKg: 75, reps: 6, rir: 2, completed: true },
+              ],
+            },
+          ],
+        },
+        {
+          sessionId: 'cur',
+          date: '2026-12-22',
+          dayType: 'push',
+          startedAt: '2026-12-22T10:00:00Z',
+          completedAt: '2026-12-22T11:00:00Z',
+          readinessStatus: 'GREEN',
+          totalVolumeKg: 2200,
+          prCount: 1,
+          exerciseLogs: [
+            {
+              exerciseId: 'barbell_bench_press',
+              sets: [
+                { setNumber: 1, type: 'working', weightKg: 80, reps: 6, rir: 2, completed: true },
+              ],
+            },
+          ],
+        },
+      ],
+      nutritionLogs: [
+        {
+          date: '2026-12-24',
+          isTrainingDay: true,
+          proteinG: 146,
+          caloriesKcal: 2300,
+          leafyGreensG: 300,
+          fishServing: true,
+          calciumSeparated: true,
+          vitCWithBeef: true,
+          iodineSource: true,
+          sodiumControlled: true,
+          steps: 9000,
+          sleepHours: 7.8,
+        },
+      ],
+    });
+    expect(res.waistChangeCm).toBeLessThan(0);
+    expect(res.coreE1rmChangePct).toBeGreaterThan(0);
+    expect(res.recommendationZh).toContain('保持当前热量');
+  });
+
+  it('migrateFromV2ToV3（旧数据无损升级补齐 schemaVersion=3、stressJoints、allowLengthenedPartials）', () => {
+    const legacyV2 = {
+      schemaVersion: 2,
+      userProfile: { weightKg: 74 },
+      exercises: [
+        {
+          id: 'barbell_bench_press',
+          nameZh: '平板杠铃卧推',
+        },
+      ],
+      workouts: [],
+      nutritionLogs: [],
+      bodyMetrics: [{ date: '2026-12-20', waistCm: 81.5 }],
+    };
+
+    const migrated = migrateFromV2ToV3(legacyV2);
+    expect(migrated.schemaVersion).toBe(3);
+    expect(migrated.exercises[0].stressJoints).toEqual(['shoulder', 'wrist', 'elbow']);
+    expect(migrated.exercises[0].allowLengthenedPartials).toBe(false);
+    expect(migrated.bodyMetrics).toHaveLength(1);
+    expect(validateAppStateV3(migrated).valid).toBe(true);
+  });
+
+  it('自重+负重动作（weighted_pullup）仅对 addedLoadKg 执行步进，绝不扣减体重', () => {
+    const workouts: WorkoutLog[] = [
+      {
+        sessionId: 'w_pull',
+        date: '2026-12-20',
+        dayType: 'pull',
+        startedAt: '2026-12-20T10:00:00Z',
+        completedAt: '2026-12-20T11:00:00Z',
+        readinessStatus: 'GREEN',
+        totalVolumeKg: 2500,
+        prCount: 0,
+        exerciseLogs: [
+          {
+            exerciseId: 'weighted_pullup',
+            sets: [
+              { setNumber: 1, type: 'working', weightKg: 84, addedLoadKg: 10, reps: 10, rir: 1, completed: true },
+              { setNumber: 2, type: 'working', weightKg: 84, addedLoadKg: 10, reps: 10, rir: 1, completed: true },
+              { setNumber: 3, type: 'working', weightKg: 84, addedLoadKg: 10, reps: 10, rir: 1, completed: true },
+            ],
+          },
+        ],
+      },
+    ];
+    const res = calcNextPrescription({
+      exercise: pullup,
+      workouts,
+      userBodyweightKg: 74,
+    });
+    expect(res.nextAddedLoadKg).toBe(12.5);
+    expect(res.nextWeightKg).toBe(86.5);
+  });
+
+  it('防幻觉视频协议：22 个内置动作全部不含臆造视频 ID 或 BV 号', () => {
+    expect(DEFAULT_EXERCISES).toHaveLength(22);
+    for (const ex of DEFAULT_EXERCISES) {
+      expect(ex.tutorial.status).toBe('search_fallback');
+      expect(ex.tutorial.url).not.toMatch(/watch\?v=|youtu\.be\/|\/video\/BV/i);
+      if (ex.secondaryTutorial) {
+        expect(ex.secondaryTutorial.status).toBe('search_fallback');
+        expect(ex.secondaryTutorial.url).not.toMatch(/watch\?v=|youtu\.be\/|\/video\/BV/i);
+      }
+    }
+  });
+});

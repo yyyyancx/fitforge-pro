@@ -1,0 +1,94 @@
+name: Build FitForge Pro v3.0 Android APK
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: 1) Checkout repository
+        uses: actions/checkout@v4
+
+      - name: 2) Setup Node.js 24 (required by Capacitor 9.2+)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: 2b) Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: 3) Install dependencies & verify Capacitor >= 9.2.0 security baseline
+        run: |
+          npm ci
+          node scripts/check-capacitor-version.mjs
+
+      - name: 4) Static typecheck & Vitest unit test matrix
+        run: |
+          npm run typecheck
+          npm run test
+
+      - name: 5) Build offline web bundle & sync Capacitor Android
+        run: |
+          npm run build
+          npx cap sync android
+
+      - name: 6) Build Android APK (Signed Release or Debug Fallback)
+        id: gradle_build
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x android/gradlew
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
+            cd android
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            cd ..
+            cp android/app/build/outputs/apk/release/app-release.apk FitForge-Pro-v3.0.apk
+            rm -f android/app/release-keystore.jks
+            echo "build_mode=release-signed" >> "$GITHUB_OUTPUT"
+          else
+            cd android
+            ./gradlew assembleDebug
+            cd ..
+            cp android/app/build/outputs/apk/debug/app-debug.apk FitForge-Pro-v3.0.apk
+            echo "build_mode=debug-fallback" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 7) Output APK SHA-256 checksum & build summary
+        run: |
+          SHA256=$(sha256sum FitForge-Pro-v3.0.apk | awk '{print $1}')
+          SIZE=$(du -h FitForge-Pro-v3.0.apk | awk '{print $1}')
+          {
+            echo "## FitForge Pro v3.0 APK 构建完成"
+            echo "- **Build Mode**: \`${{ steps.gradle_build.outputs.build_mode }}\`"
+            echo "- **APK File**: \`FitForge-Pro-v3.0.apk\` (${SIZE})"
+            echo "- **SHA-256**: \`${SHA256}\`"
+            if [ "${{ steps.gradle_build.outputs.build_mode }}" = "debug-fallback" ]; then
+              echo "> ⚠️ 未检测到完整的签名 Secrets（ANDROID_KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD），已自动回退为 Debug APK。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 7b) Upload FitForge-Pro-v3.0.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FitForge-Pro-v3.0
+          path: FitForge-Pro-v3.0.apk
+          retention-days: 30
