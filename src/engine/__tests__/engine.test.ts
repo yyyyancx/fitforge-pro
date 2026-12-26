@@ -3,6 +3,7 @@ import { DEFAULT_EXERCISES, SUBSTITUTION_CATALOG } from '../../data/exercises';
 import type { WorkoutLog } from '../../types/schema';
 import {
   autoregulateNextSet,
+  calcAdaptiveNutritionTargets,
   calcE1RM,
   calcNextPrescription,
   calcPlatesPerSide,
@@ -367,5 +368,36 @@ describe('FitForge Pro v3.0 — 附加核心算法与数据迁移单测', () => 
         expect(ex.secondaryTutorial.url).not.toMatch(/watch\?v=|youtu\.be\/|\/video\/BV/i);
       }
     }
+  });
+
+  it('calcAdaptiveNutritionTargets（体重变化与腰围/力量联动自动调节热量碳水）', () => {
+    const base = calcAdaptiveNutritionTargets({
+      weightKg: 74,
+      waistChangeCm: -0.4,
+      coreE1rmChangePct: 2.5,
+      isTrainingDay: true,
+    });
+    expect(base.mode).toBe('maintain');
+    expect(base.proteinTargetG).toEqual([143, 149]);
+
+    const plateau = calcAdaptiveNutritionTargets({
+      weightKg: 74,
+      waistChangeCm: 0,
+      coreE1rmChangePct: 0,
+      isTrainingDay: true,
+    });
+    expect(plateau.mode).toBe('boost_carbs');
+    expect(plateau.kcalDelta).toBe(120);
+    expect(plateau.carbsDeltaG).toBe(30);
+
+    const heavier = calcAdaptiveNutritionTargets({
+      weightKg: 78,
+      waistChangeCm: 0.4,
+      coreE1rmChangePct: 1.5,
+      isTrainingDay: false,
+    });
+    expect(heavier.mode).toBe('trim_rest_carbs');
+    expect(heavier.proteinTargetG[0]).toBeGreaterThan(base.proteinTargetG[0]);
+    expect(heavier.kcalDelta).toBe(-100);
   });
 });

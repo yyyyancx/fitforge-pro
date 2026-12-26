@@ -29,6 +29,8 @@ export interface DormMealPlanItem {
   restKcal: number;
   itemsTrain: string[];
   itemsRest: string[];
+  cookingTimeMin: number;
+  cookingSteps: string[];
   supplementHint?: string;
 }
 
@@ -50,6 +52,12 @@ export const DORM_FIXED_MEALS: DormMealPlanItem[] = [
       '焙脆园酵母蛋白全麦吐司 1 片（50g）',
       '完达山纯牛奶 200mL（电煮锅微温）',
       '平衡大师生可可粉 5g + 西乡街熟黄金亚麻籽粉 20g',
+    ],
+    cookingTimeMin: 3,
+    cookingSteps: [
+      '电煮锅加少量清水烧热，整盒牛奶隔水温热 2 分钟（约 55°C，不要煮沸防糊锅）。',
+      '杯中先放生可可粉 5g + 黄金亚麻籽粉 20g，先倒 30mL 温牛奶搅成顺滑糊状防结块。',
+      '倒入剩余热牛奶搅匀成热可可奶，配全麦吐司开吃，同时吞服 D3 + 复合 B 族。',
     ],
     supplementHint: '随奶/亚麻籽脂溶性同服：D3 2000 IU + 复合 B 族',
   },
@@ -73,6 +81,12 @@ export const DORM_FIXED_MEALS: DormMealPlanItem[] = [
       '光合力量鸡胸肉 1 包（100g）',
       '当日小象超市深色绿叶菜 150g（汤底最多喝 1/3 控钠）',
     ],
+    cookingTimeMin: 8,
+    cookingSteps: [
+      '电煮锅加 550mL 水开小功率档（300~500W 防宿舍跳闸）煮沸。',
+      '水开后下冷卡荞麦面煮 3 分钟至散开，同时把未拆袋的鸭腿/鸡胸放蒸笼格温热（或直接拆袋切块下锅热 1 分钟）。',
+      '最后 1 分钟下洗净的深绿叶菜 150g 烫熟，关火淋半勺生抽/黑胡椒调味，汤底最多喝 1/3 控钠。',
+    ],
   },
   {
     id: 'preworkout',
@@ -89,6 +103,11 @@ export const DORM_FIXED_MEALS: DormMealPlanItem[] = [
     itemsRest: [
       '炭时光蒸红薯条 1 份（50g，隔水温热）',
       '温热白水/无糖淡茶 300mL',
+    ],
+    cookingTimeMin: 4,
+    cookingSteps: [
+      '训练前 45~60 分钟准备：电煮锅加浅水，蒸红薯条带包装隔水闷热 3 分钟更暖胃。',
+      '配 1 根香蕉和 300mL 温水吃下，提供稳定快慢碳水防练中低血糖。',
     ],
     supplementHint: '若早间未服钙片，可于早餐后 2h 或睡前服（距晚卤牛肉 >= 2h）',
   },
@@ -110,6 +129,12 @@ export const DORM_FIXED_MEALS: DormMealPlanItem[] = [
       '光合力量鸡胸肉 1 包（100g）',
       '冷卡 0 脂荞麦面 1 包（60g）+ 绿叶菜 150g 煮暖汤',
     ],
+    cookingTimeMin: 8,
+    cookingSteps: [
+      '电煮锅加 600mL 清水烧开，下当天干裙带菜/紫菜（若有）与荞麦面小火煮 3~4 分钟。',
+      '放入剩余 150g 绿叶菜烫 40 秒，拆开卤牛肉与鸡胸肉倒入锅中微沸 1 分钟即关火（卤牛肉袋内卤汁倒掉 2/3 控钠）。',
+      '随这顿红肉餐一起吞服维生素 C 100mg 促进铁吸收；钙片留到睡前（至少间隔 2 小时）。',
+    ],
     supplementHint: '铁律：随卤牛肉红肉餐同服维 C 100mg 促铁吸收；严禁与钙片同服！',
   },
 ];
@@ -128,6 +153,8 @@ export interface XiaoxiangDayMenu {
   hasFish: boolean;
   shoppingItems: { id: string; name: string; qty: string; tag: string }[];
   dormPotTip: string;
+  cookingTimeMin: number;
+  cookingSteps: string[];
 }
 
 /**
@@ -151,6 +178,13 @@ export const XIAOXIANG_7DAY_MENU: XiaoxiangDayMenu[] = [
       { id: 'd1_banana', name: '佳沛/小象香蕉', qty: '2根', tag: '练前碳水' },
     ],
     dormPotTip: '小功率锅水开后下干裙带菜 3 分钟，打蛋花并烫熟上海青，少盐喝汤 <= 1/3。',
+    cookingTimeMin: 7,
+    cookingSteps: [
+      '备菜：干裙带菜抓一小撮（约 5g）冷水泡发 3 分钟洗净；上海青掰开冲净，鸡蛋打散。',
+      '煮汤：电煮锅加 600mL 水开小档烧开，下裙带菜煮 2 分钟。',
+      '下菜打蛋：放入上海青烫 1 分钟，转圈淋入蛋液静置 15 秒再轻搅成蛋花。',
+      '调味出锅：加一丢丢盐与白胡椒（或 3 滴香油），盛出配荞麦面和肉类开吃。',
+    ],
   },
   {
     dayIndex: 2,
@@ -169,6 +203,13 @@ export const XIAOXIANG_7DAY_MENU: XiaoxiangDayMenu[] = [
       { id: 'd2_garlic', name: '剥皮大蒜', qty: '1小袋', tag: '提香' },
     ],
     dormPotTip: '豆腐切块与紫菜小火煮 4 分钟，滴 3 滴香油出锅暖胃。',
+    cookingTimeMin: 8,
+    cookingSteps: [
+      '备菜：娃娃菜掰片洗净，大蒜拍碎切末，内酯豆腐撕开盒膜用勺子直接舀成块。',
+      '煮菜：锅中加 550mL 水烧开，先下蒜末与娃娃菜帮子煮 2 分钟。',
+      '下豆腐紫菜：放入菜叶、豆腐块和干紫菜，小火咕嘟 3 分钟不猛搅防豆腐碎。',
+      '出锅：滴半勺低钠生抽与 3 滴香油即可，汤鲜暖胃零油烟。',
+    ],
   },
   {
     dayIndex: 3,
@@ -188,6 +229,13 @@ export const XIAOXIANG_7DAY_MENU: XiaoxiangDayMenu[] = [
       { id: 'd3_ginger', name: '老姜/柠檬片', qty: '少许', tag: '去腥' },
     ],
     dormPotTip: '菠菜先沸水焯 40 秒去草酸；三文鱼排隔水蒸或小锅姜片清煮 6 分钟。',
+    cookingTimeMin: 10,
+    cookingSteps: [
+      '菠菜去草酸：水开后下菠菜焯 40 秒立刻捞出，倒掉焯水（减少草酸干扰钙吸收）。',
+      '处理三文鱼：三文鱼排厨房纸吸干，正反撒一点黑胡椒与姜片（有柠檬挤几滴更香）。',
+      '清蒸/水煮：锅中换 400mL 新水放 3 片姜烧开，放蒸架隔水蒸 6 分钟（或直接小火水煮 5 分钟至鱼肉变浅粉）。',
+      '搭配：鱼肉嫩滑不柴，直接配热荞麦面和焯好的菠菜，替换掉晚餐那包鸡胸。',
+    ],
   },
   {
     dayIndex: 4,
@@ -206,6 +254,13 @@ export const XIAOXIANG_7DAY_MENU: XiaoxiangDayMenu[] = [
       { id: 'd4_melon', name: '去皮冬瓜块', qty: '150g', tag: '暖汤' },
     ],
     dormPotTip: '番茄切块煮出红汁后下冬瓜与海带结小火焖 8 分钟，低钠解腻。',
+    cookingTimeMin: 10,
+    cookingSteps: [
+      '备菜：番茄切小丁，冬瓜切薄片（更易熟），海带结冲洗干净，生菜手撕大块。',
+      '熬番茄汤底：电煮锅加 600mL 水直接下番茄丁烧开煮 3 分钟出酸甜红汤。',
+      '炖冬瓜海带：下冬瓜片与海带结盖盖小火焖 5 分钟至冬瓜变透明。',
+      '白灼生菜：最后下生菜烫 20 秒立刻关火，保持脆嫩，少盐开吃。',
+    ],
   },
   {
     dayIndex: 5,
@@ -223,6 +278,12 @@ export const XIAOXIANG_7DAY_MENU: XiaoxiangDayMenu[] = [
       { id: 'd5_egg', name: '鲜鸡蛋', qty: '1枚', tag: '暖汤' },
     ],
     dormPotTip: '休息日严格执行碳水回调：早餐 1 片吐司，午/晚荞麦面各 1 包，保持 8k~10k 步主动恢复。',
+    cookingTimeMin: 6,
+    cookingSteps: [
+      '份量提醒：今天休息日不练铁，主食减半（早餐 1 片吐司、午晚各 1 包荞麦面），肉蛋奶照常吃。',
+      '煮汤：锅加 550mL 水烧开，下紫菜和 1 包荞麦面煮 3 分钟。',
+      '烫菜打蛋：下油麦菜烫 40 秒，淋入 1 个鸡蛋液成蛋花，加少许黑胡椒出锅。',
+    ],
   },
   {
     dayIndex: 6,
@@ -242,6 +303,13 @@ export const XIAOXIANG_7DAY_MENU: XiaoxiangDayMenu[] = [
       { id: 'd6_banana', name: '香蕉', qty: '2根', tag: '练前碳水' },
     ],
     dormPotTip: '青花鱼/鲈鱼柳加姜丝料酒小火煮 5~6 分钟，肉质嫩滑，无油烟适配宿舍小锅。',
+    cookingTimeMin: 9,
+    cookingSteps: [
+      '去腥：鱼柳冲净吸干，切 3~4 块，放 3 片姜 + 半勺料酒（或几滴柠檬汁）静置 3 分钟。',
+      '清煮鱼汤：电煮锅加 500mL 水烧开，放入姜片和鱼块，转小火煮 5~6 分钟至鱼肉变白熟透（用筷子一戳即散）。',
+      '白灼芥兰：另起一锅水（或捞出鱼后）将芥兰烫 2 分钟至翠绿断生，淋半勺白灼汁/生抽。',
+      '搭配：这顿鱼替换掉午餐鸡胸，补足一周第 2 次优质 Omega-3。',
+    ],
   },
   {
     dayIndex: 7,
@@ -260,6 +328,12 @@ export const XIAOXIANG_7DAY_MENU: XiaoxiangDayMenu[] = [
       { id: 'd7_banana', name: '小象香蕉', qty: '1~2根', tag: '练前碳水' },
     ],
     dormPotTip: '菌菇与娃娃菜同锅慢炖 7 分钟，天然提鲜几乎无需额外加盐。',
+    cookingTimeMin: 9,
+    cookingSteps: [
+      '备菜：白玉菇/蟹味菇切去根部洗净，娃娃菜掰片。',
+      '炖菌菇底汤：电煮锅加 600mL 水烧开，先下菌菇煮 4 分钟（菌菇一定要煮熟且自带鲜味）。',
+      '下菜与紫菜：放娃娃菜与紫菜再煮 3 分钟至菜软入味，几乎不用加盐，配荞麦面暖身收尾。',
+    ],
   },
 ];
 

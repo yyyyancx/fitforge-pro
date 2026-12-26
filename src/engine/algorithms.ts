@@ -808,6 +808,108 @@ export function compute10DayReview(input: TenDayReviewInput): TenDayReviewResult
   };
 }
 
+export interface AdaptiveNutritionInput {
+  weightKg: number;
+  waistChangeCm: number;
+  coreE1rmChangePct: number;
+  isTrainingDay: boolean;
+}
+
+export interface AdaptiveNutritionResult {
+  proteinTargetG: [number, number];
+  trainKcalRange: [number, number];
+  restKcalTarget: number;
+  todayTargetKcal: number;
+  todayTargetCarbsG: number;
+  todayTargetFatG: number;
+  kcalDelta: number;
+  carbsDeltaG: number;
+  mode: 'maintain' | 'boost_carbs' | 'trim_rest_carbs' | 'protect_muscle';
+  badgeZh: string;
+  actionZh: string;
+  portionAdjustZh: string;
+}
+
+/**
+ * 根据体重 + 近10天腰围变化 + 力量变化，自动动态调节每日蛋白/热量/碳水与主食份量（纯函数）
+ */
+export function calcAdaptiveNutritionTargets(
+  input: AdaptiveNutritionInput
+): AdaptiveNutritionResult {
+  const w = Math.max(45, Math.min(140, input.weightKg));
+  const baseProteinMin = Math.round(w * 1.93); // 74kg -> 143g
+  const baseProteinMax = Math.round(w * 2.02); // 74kg -> 149g
+  const baseTrainMid = Math.round((w * 31.5) / 10) * 10; // 74kg -> 2330 kcal (2280~2380)
+  const baseRest = Math.round((w * 26.5) / 10) * 10; // 74kg -> 1960 kcal
+
+  let trainDelta = 0;
+  let restDelta = 0;
+  let proteinBonus = 0;
+  let carbsDeltaG = 0;
+  let mode: AdaptiveNutritionResult['mode'] = 'maintain';
+  let badgeZh = '重塑黄金态 · 维持';
+  let actionZh = '腰围稳降且力量上涨，当前热量最适合边增肌边减脂。';
+  let portionAdjustZh = '按标准份量吃：训练日午晚荞麦面各2包，休息日各1包。';
+
+  if (input.waistChangeCm <= -0.8 && input.coreE1rmChangePct < -1.0) {
+    mode = 'protect_muscle';
+    trainDelta = 150;
+    restDelta = 80;
+    proteinBonus = 8;
+    carbsDeltaG = 35;
+    badgeZh = '掉围偏快 · 自动加碳护肌';
+    actionZh = '10天腰围下降过快且力量微回落，已自动调高训练日热量 +150kcal、蛋白 +8g 防止掉肌肉。';
+    portionAdjustZh = '建议：训练日多加半包荞麦面 + 1根香蕉，晚餐加1个鸡蛋清。';
+  } else if (input.waistChangeCm >= -0.1 && input.coreE1rmChangePct <= 0) {
+    mode = 'boost_carbs';
+    trainDelta = 120;
+    restDelta = 0;
+    carbsDeltaG = 30;
+    badgeZh = '力量停滞 · 训练日自动 +30g 碳水';
+    actionZh = '腰围稳定但力量停滞，已自动将训练日热量上调 +120kcal（+30g 碳水）推动渐进超负荷。';
+    portionAdjustZh = '建议：练前多吃1根香蕉或午餐荞麦面加半包，休息日保持不变。';
+  } else if (input.waistChangeCm >= 0.3) {
+    mode = 'trim_rest_carbs';
+    trainDelta = 0;
+    restDelta = -100;
+    carbsDeltaG = input.isTrainingDay ? 0 : -25;
+    badgeZh = '腰围微增 · 休息日自动微降碳水';
+    actionZh = '近10天腰围上升 >= 0.3cm，已保持蛋白与训练日能量不变，仅将休息日热量下调 -100kcal。';
+    portionAdjustZh = '建议：休息日早餐吐司减半片、蒸红薯条减半，训练日照常吃。';
+  }
+
+  const proteinTargetG: [number, number] = [
+    baseProteinMin + proteinBonus,
+    baseProteinMax + proteinBonus,
+  ];
+  const trainKcalRange: [number, number] = [
+    baseTrainMid - 50 + trainDelta,
+    baseTrainMid + 50 + trainDelta,
+  ];
+  const restKcalTarget = Math.max(1500, baseRest + restDelta);
+  const todayTargetKcal = input.isTrainingDay ? trainKcalRange[0] : restKcalTarget;
+  const todayTargetFatG = Math.round(w * 0.84);
+  const todayTargetCarbsG = Math.max(
+    110,
+    Math.round((todayTargetKcal - proteinTargetG[1] * 4 - todayTargetFatG * 9) / 4)
+  );
+
+  return {
+    proteinTargetG,
+    trainKcalRange,
+    restKcalTarget,
+    todayTargetKcal,
+    todayTargetCarbsG,
+    todayTargetFatG,
+    kcalDelta: input.isTrainingDay ? trainDelta : restDelta,
+    carbsDeltaG,
+    mode,
+    badgeZh,
+    actionZh,
+    portionAdjustZh,
+  };
+}
+
 /**
  * 运行时 Schema v3 校验
  */

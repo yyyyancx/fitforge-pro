@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Check,
+  ChefHat,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -11,9 +12,11 @@ import {
   Footprints,
   Moon,
   Plus,
+  Scale,
   ShieldAlert,
   ShoppingBasket,
   Soup,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { GlowingRingSvg } from '../components/ChartsSvg';
@@ -25,16 +28,19 @@ import {
   getWeeklyConsolidatedShoppingList,
   type FullShoppingEntry,
 } from '../data/nutrition';
+import { calcAdaptiveNutritionTargets, compute10DayReview } from '../engine/algorithms';
 import type { AppStateV3, CustomFoodItem, NutritionDayLog } from '../types/schema';
 
 interface NutritionViewProps {
   state: AppStateV3;
   onUpdateTodayNutrition: (patch: Partial<NutritionDayLog>) => void;
+  onUpdateBodyStats?: (weightKg: number, waistCm: number) => void;
 }
 
 export const NutritionView: React.FC<NutritionViewProps> = ({
   state,
   onUpdateTodayNutrition,
+  onUpdateBodyStats,
 }) => {
   const [selectedMenuDay, setSelectedMenuDay] = useState<number>(
     ((new Date().getDay() + 6) % 7) + 1
@@ -106,6 +112,42 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
     setShowEditStatsModal(true);
   };
 
+  const [showBodyModal, setShowBodyModal] = useState(false);
+  const latestWaistCm =
+    state.bodyMetrics[state.bodyMetrics.length - 1]?.waistCm ?? 81.2;
+  const [bodyWeightDraft, setBodyWeightDraft] = useState(String(state.userProfile.weightKg));
+  const [bodyWaistDraft, setBodyWaistDraft] = useState(String(latestWaistCm));
+  const [openMealRecipeIdx, setOpenMealRecipeIdx] = useState<number | null>(null);
+  const [showDayRecipe, setShowDayRecipe] = useState(true);
+
+  const review10d = useMemo(
+    () =>
+      compute10DayReview({
+        bodyMetrics: state.bodyMetrics,
+        workouts: state.workouts,
+        nutritionLogs: state.nutritionLogs,
+        proteinMinTargetG: state.userProfile.proteinTargetG[0],
+        referenceTimeMs: Date.now(),
+      }),
+    [state.bodyMetrics, state.workouts, state.nutritionLogs, state.userProfile.proteinTargetG]
+  );
+
+  const adaptive = useMemo(
+    () =>
+      calcAdaptiveNutritionTargets({
+        weightKg: state.userProfile.weightKg,
+        waistChangeCm: review10d.waistChangeCm,
+        coreE1rmChangePct: review10d.coreE1rmChangePct,
+        isTrainingDay: todayLog.isTrainingDay,
+      }),
+    [
+      state.userProfile.weightKg,
+      review10d.waistChangeCm,
+      review10d.coreE1rmChangePct,
+      todayLog.isTrainingDay,
+    ]
+  );
+
   const currentDayMenu =
     XIAOXIANG_7DAY_MENU.find((d) => d.dayIndex === selectedMenuDay) ?? XIAOXIANG_7DAY_MENU[0];
 
@@ -126,10 +168,8 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
   const customFoodLogs: CustomFoodItem[] = todayLog.customFoodLogs ?? [];
 
   const checkedMealsCount = mealsChecked.filter(Boolean).length;
-  const targetProtein = state.userProfile.proteinTargetG[1] ?? 146;
-  const targetKcalMin = todayLog.isTrainingDay
-    ? state.userProfile.trainKcalTarget[0]
-    : state.userProfile.restKcalTarget;
+  const targetProtein = adaptive.proteinTargetG[1];
+  const targetKcalMin = adaptive.todayTargetKcal;
   const kcalReached = todayLog.caloriesKcal >= targetKcalMin - 80;
 
   const shoppingChecked = todayLog.shoppingChecked ?? {};
@@ -386,6 +426,44 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
             </div>
           </div>
         </div>
+
+        {/* Live Adaptive Body-Data Adjustment Bar */}
+        <div className="mt-3 rounded-2xl border border-cyan-300/30 bg-cyan-500/12 p-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 font-bold text-cyan-100">
+              <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
+              {adaptive.badgeZh}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setBodyWeightDraft(String(state.userProfile.weightKg));
+                setBodyWaistDraft(String(latestWaistCm));
+                setShowBodyModal(true);
+              }}
+              className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white active:scale-95"
+            >
+              <Scale className="h-3 w-3 text-cyan-300" />
+              更新体重/腰围
+            </button>
+          </div>
+          <div className="tabular-nums mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-slate-200">
+            <span>体重 {state.userProfile.weightKg}kg</span>
+            <span>
+              10天腰围 {review10d.waistChangeCm > 0 ? `+${review10d.waistChangeCm}` : review10d.waistChangeCm}cm
+            </span>
+            <span>
+              力量 {review10d.coreE1rmChangePct >= 0 ? '+' : ''}
+              {review10d.coreE1rmChangePct}%
+            </span>
+            <span className="text-cyan-200">
+              自动目标：{adaptive.todayTargetKcal}kcal · 碳水 {adaptive.todayTargetCarbsG}g
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11px] leading-snug text-cyan-50/95">
+            {adaptive.portionAdjustZh}
+          </p>
+        </div>
       </section>
 
       {/* Today's 4 Meals Checklist with Per-Food-Item Check-in & Custom Food Entry */}
@@ -525,6 +603,39 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                         </button>
                       </div>
                     ))}
+
+                    {/* Step-by-step dorm cooking guide for this meal */}
+                    <div className="rounded-xl border border-amber-300/25 bg-amber-500/10 p-2.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOpenMealRecipeIdx(openMealRecipeIdx === idx ? null : idx)
+                        }
+                        className="flex w-full items-center justify-between text-xs font-semibold text-amber-200"
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <ChefHat className="h-3.5 w-3.5 text-amber-300" />
+                          买了怎么做？（约 {meal.cookingTimeMin} 分钟 · 宿舍小功率锅）
+                        </span>
+                        {openMealRecipeIdx === idx ? (
+                          <ChevronUp className="h-4 w-4" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4" />
+                        )}
+                      </button>
+                      {openMealRecipeIdx === idx && (
+                        <ol className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-amber-50/95">
+                          {meal.cookingSteps.map((step, sIdx) => (
+                            <li key={sIdx} className="flex gap-1.5">
+                              <span className="tabular-nums flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-amber-400/25 text-[10px] font-bold text-amber-200">
+                                {sIdx + 1}
+                              </span>
+                              <span>{step}</span>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
 
                     {/* Inline add custom food form */}
                     {addingMealIdx === idx ? (
@@ -855,7 +966,38 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                   </div>
                 )}
                 <div className="text-[11px] text-amber-200/90">
-                  ⚡ 电煮锅：{currentDayMenu.dormPotTip}
+                  ⚡ 电煮锅要点：{currentDayMenu.dormPotTip}
+                </div>
+
+                {/* Step-by-step cooking tutorial for the selected day's groceries */}
+                <div className="mt-2 border-t border-white/12 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowDayRecipe((v) => !v)}
+                    className="flex w-full items-center justify-between text-xs font-bold text-amber-200"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <ChefHat className="h-4 w-4 text-amber-300" />
+                      买了怎么做（{currentDayMenu.code} 电煮锅分步教程 · 约 {currentDayMenu.cookingTimeMin} 分钟）
+                    </span>
+                    {showDayRecipe ? (
+                      <ChevronUp className="h-4 w-4" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4" />
+                    )}
+                  </button>
+                  {showDayRecipe && (
+                    <ol className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-slate-100">
+                      {currentDayMenu.cookingSteps.map((st, idx) => (
+                        <li key={idx} className="flex gap-1.5">
+                          <span className="tabular-nums flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-amber-400/25 text-[10px] font-bold text-amber-200">
+                            {idx + 1}
+                          </span>
+                          <span>{st}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
                 </div>
               </div>
             </>
@@ -1009,6 +1151,64 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
             className="cta-complete-set mt-2 w-full text-sm font-bold text-white"
           >
             保存今日数据
+          </button>
+        </div>
+      </ModalPortal>
+
+      {/* Quick Body Weight & Waist Update Modal (triggers live adaptive targets) */}
+      <ModalPortal
+        open={showBodyModal}
+        onClose={() => setShowBodyModal(false)}
+        title="更新身体数据（自动重算食谱目标）"
+        subtitle="输入最新体重与空腹腰围，系统自动重算蛋白、热量与主食份量"
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="glass-subcard p-3">
+              <label className="block text-[11px] text-slate-300">当前体重 (kg)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={bodyWeightDraft}
+                onChange={(e) => setBodyWeightDraft(e.target.value)}
+                className="tabular-nums mt-1 w-full bg-transparent text-xl font-bold text-white focus:outline-none"
+              />
+            </div>
+            <div className="glass-subcard p-3">
+              <label className="block text-[11px] text-slate-300">空腹腰围 (cm)</label>
+              <input
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={bodyWaistDraft}
+                onChange={(e) => setBodyWaistDraft(e.target.value)}
+                className="tabular-nums mt-1 w-full bg-transparent text-xl font-bold text-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-cyan-300/25 bg-cyan-500/10 p-3 text-xs text-cyan-50">
+            <div className="font-bold text-cyan-200">自动调节规则</div>
+            <ul className="mt-1 space-y-1 text-[11px] text-slate-200">
+              <li>• 蛋白目标随体重自动按 1.93~2.02 g/kg 浮动</li>
+              <li>• 力量停滞且腰围不动 → 训练日自动 +120kcal（+30g 碳水）</li>
+              <li>• 10 天腰围上升 ≥ 0.3cm → 休息日自动 -100kcal（蛋白不变）</li>
+              <li>• 腰围掉过快且掉力量 → 自动加碳 +35g 与蛋白 +8g 护肌</li>
+            </ul>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const w = Math.max(40, Number((parseFloat(bodyWeightDraft) || state.userProfile.weightKg).toFixed(1)));
+              const waist = Math.max(50, Number((parseFloat(bodyWaistDraft) || latestWaistCm).toFixed(1)));
+              onUpdateBodyStats?.(w, waist);
+              setShowBodyModal(false);
+            }}
+            className="cta-complete-set w-full text-sm font-bold text-white"
+          >
+            保存并立即自动调整食谱目标
           </button>
         </div>
       </ModalPortal>

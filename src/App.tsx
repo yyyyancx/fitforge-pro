@@ -579,6 +579,11 @@ export const App: React.FC = () => {
           <NutritionView
             state={state}
             onUpdateTodayNutrition={handleUpdateTodayNutrition}
+            onUpdateBodyStats={(weightKg, waistCm) => {
+              handleUpdateProfile({ weightKg });
+              handleAddWaistMetric(waistCm);
+              showToast(`已更新体重 ${weightKg}kg / 腰围 ${waistCm}cm，已自动重算饮食目标！`);
+            }}
           />
         )}
 
