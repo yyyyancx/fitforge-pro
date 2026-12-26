@@ -679,10 +679,13 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
           </div>
         </div>
 
-        {/* Row 2: RIR Selector Pills */}
-        <div className="flex items-center gap-1.5">
-          <span className="shrink-0 text-[11px] font-medium text-slate-300">RIR:</span>
-          <div className="grid flex-1 grid-cols-5 gap-1.5">
+        {/* Row 2: RIR Selector Pills with plain-Chinese hint */}
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-slate-300">
+            <span>保留次数 (RIR)：做完这组还能再勉强做几次</span>
+            <span className="text-cyan-200">0=力竭 · 2=留2次余力</span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
             {[0, 1, 2, 3, 4].map((v) => (
               <button
                 key={v}
@@ -694,7 +697,7 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
                     : 'border-white/15 bg-white/8 text-slate-300'
                 }`}
               >
-                {v}
+                {v === 0 ? '0 力竭' : `${v} 次`}
               </button>
             ))}
           </div>

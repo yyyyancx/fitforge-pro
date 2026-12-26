@@ -304,55 +304,63 @@ export const VolumeBarsSvg: React.FC<{ stats: GroupVolumeStat[] }> = ({ stats })
     }
   };
 
-  const zoneLabel = (zone: GroupVolumeStat['zone']) => {
+  const zoneBadge = (zone: GroupVolumeStat['zone']) => {
     switch (zone) {
       case 'below_mev':
-        return '低于 MEV';
+        return { text: '练少了·可加组', cls: 'bg-amber-500/20 text-amber-200 border-amber-400/35' };
       case 'optimal':
-        return '黄金 MAV';
+        return { text: '刚刚好·黄金区', cls: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/35' };
       case 'near_mrv':
-        return '逼近 MRV';
+        return { text: '快到上限', cls: 'bg-sky-500/20 text-sky-200 border-sky-400/35' };
       case 'over_mrv':
-        return '超 MRV';
+        return { text: '练超量·宜减组', cls: 'bg-rose-500/25 text-rose-200 border-rose-400/40' };
     }
   };
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3.5">
       {stats.map((s) => {
         const pct = Math.min(100, Math.round((s.effectiveSets / s.mrv) * 100));
         const mevPct = Math.round((s.mev / s.mrv) * 100);
         const mavPct = Math.round((s.mavMax / s.mrv) * 100);
+        const badge = zoneBadge(s.zone);
         return (
-          <div key={s.group} className="space-y-1">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-slate-100">{s.nameZh}</span>
-              <span className="tabular-nums text-slate-300">
-                <strong className="text-white">{s.effectiveSets.toFixed(1)}</strong> 组 ·{' '}
-                <span className="text-[11px] text-slate-400">
-                  MEV {s.mev} / MAV {s.mavMin}-{s.mavMax} / MRV {s.mrv}
-                </span>{' '}
-                <span className="ml-1 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] text-cyan-200">
-                  {zoneLabel(s.zone)}
+          <div key={s.group} className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-baseline gap-2">
+                <span className="whitespace-nowrap text-[13px] font-bold text-white">
+                  {s.nameZh}
                 </span>
+                <span className="tabular-nums whitespace-nowrap text-xs font-semibold text-cyan-200">
+                  本周 {s.effectiveSets.toFixed(1)} 组
+                </span>
+              </div>
+              <span
+                className={`shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold ${badge.cls}`}
+              >
+                {badge.text}
               </span>
             </div>
+
             <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-white/10">
               <div
                 className={`h-full rounded-full bg-gradient-to-r ${zoneColor(s.zone)} transition-all duration-500`}
                 style={{ width: `${pct}%` }}
               />
-              {/* MEV & MAV markers */}
               <div
-                className="absolute top-0 h-full w-[1.5px] bg-white/50"
+                className="absolute top-0 h-full w-[1.5px] bg-white/55"
                 style={{ left: `${mevPct}%` }}
-                title={`MEV ${s.mev}`}
               />
               <div
-                className="absolute top-0 h-full w-[1.5px] bg-amber-300/70"
+                className="absolute top-0 h-full w-[1.5px] bg-amber-300/75"
                 style={{ left: `${mavPct}%` }}
-                title={`MAV 上限 ${s.mavMax}`}
               />
+            </div>
+
+            <div className="tabular-nums flex items-center justify-between text-[10px] text-slate-300/80">
+              <span>最低有效 {s.mev} 组</span>
+              <span>最佳区间 {s.mavMin}~{s.mavMax} 组</span>
+              <span>上限 {s.mrv} 组</span>
             </div>
           </div>
         );

@@ -360,9 +360,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       {/* Core Exercises e1RM Multi-Line SVG Curve Card */}
       <section className="glass-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <h2 className="text-[15px] font-bold text-white">核心动作 e1RM 曲线</h2>
-            <Info className="h-3.5 w-3.5 text-slate-400" />
+          <div>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-[15px] font-bold text-white">核心力量趋势（推算极限 1RM）</h2>
+              <Info className="h-3.5 w-3.5 text-cyan-300/80" />
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-300">
+              根据平时举的重量和次数推算单次最大重量，曲线向上 = 力量在涨
+            </p>
           </div>
           <div className="tabular-nums flex flex-wrap items-center gap-1 text-[10px] font-semibold">
             <span className="rounded-md bg-blue-500/75 px-2 py-0.5 text-white">
@@ -399,6 +404,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               +记录
             </button>
           </div>
+          <p className="mt-0.5 text-[10px] text-slate-300/85">减脂最准指标，早起空腹量</p>
           <div className="tabular-nums mt-1 flex items-baseline gap-1">
             <span className="text-[24px] font-bold leading-none text-white">{latestWaist}</span>
             <span className="text-xs text-slate-300">cm</span>
@@ -443,12 +449,15 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
 
         <div className="glass-card flex flex-col items-center justify-between p-3.5">
-          <div className="w-full text-left text-[13px] font-semibold text-white">训练完成率</div>
+          <div className="w-full text-left">
+            <div className="text-[13px] font-semibold text-white">本月出勤率</div>
+            <p className="mt-0.5 text-[10px] text-slate-300/85">30天计划共24练</p>
+          </div>
           <div className="my-1">
             <GlowingRingSvg
               value={completionPct}
               max={100}
-              size={96}
+              size={94}
               strokeWidth={8}
               variant="completion"
               centerTop={`${completionPct}%`}
@@ -456,14 +465,19 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           </div>
           <div className="tabular-nums flex items-center gap-1 text-[11px] text-slate-200/90">
             <CheckCircle2 className="h-3.5 w-3.5 text-cyan-300" />
-            <span>本月 {completedIn30} / 24 练</span>
+            <span>已完成 {completedIn30} / 24 练</span>
           </div>
         </div>
       </section>
 
       {/* 4-on-1-off 30-Day Cycle Heatmap Card */}
       <section className="glass-card p-4">
-        <h2 className="text-[15px] font-bold text-white">练四休一周期热力图</h2>
+        <div>
+          <h2 className="text-[15px] font-bold text-white">练四休一打卡日历</h2>
+          <p className="mt-0.5 text-[11px] text-slate-300">
+            连续练 4 天（推/拉/腿/上肢）后强制休 1 天，绿色越多越稳定
+          </p>
+        </div>
         <div className="mt-3 grid grid-cols-5 gap-2">
           {cycleSlots.map((slot) => (
             <div
@@ -483,50 +497,57 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         <div className="mt-3 flex items-center gap-1.5 text-xs text-slate-200/90">
           <Trophy className="h-4 w-4 text-amber-300" />
           <span>
-            已连续完成 {Math.max(1, Math.floor(completedIn30 / 4))} 个小周期 · {totalPrs} 个 PR
+            已连续完成 {Math.max(1, Math.floor(completedIn30 / 4))} 个小周期 · 刷新 {totalPrs} 次个人纪录
           </span>
         </div>
       </section>
 
-      {/* Weekly Muscle Group Volume MEV/MAV/MRV Bars */}
+      {/* Weekly Muscle Group Volume Bars */}
       <section className="glass-card p-4">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <h2 className="text-[15px] font-bold text-white">本周肌群容量 (MEV / MAV / MRV)</h2>
-          <span className="shrink-0 text-[11px] text-slate-300">主 1.0× / 协 0.5×</span>
+        <div className="mb-3">
+          <h2 className="text-[15px] font-bold text-white">本周各部位练了多少组</h2>
+          <p className="mt-0.5 text-[11px] text-slate-300">
+            帮你看每个部位是练少了、刚刚好还是练超量（主发力算 1 组，辅助带到算 0.5 组）
+          </p>
         </div>
         <VolumeBarsSvg stats={Object.values(weeklyVolume.byGroup)} />
       </section>
 
-      {/* Tan Chengyi 10-Day Review + Deload Self-Check Card */}
+      {/* 10-Day Review + Deload Self-Check Card */}
       <section className="glass-card p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[15px] font-bold text-white">谭成义式 10 日重塑复盘</h2>
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h2 className="text-[15px] font-bold text-white">每 10 天效果复盘与加减餐建议</h2>
+            <p className="mt-0.5 text-[11px] text-slate-300">
+              每两轮「练四休一」自动对照腰围和力量，告诉你下周该加饭还是保持
+            </p>
+          </div>
           <button
             type="button"
             onClick={handleShareReview}
             className="glass-pill inline-flex min-h-[34px] shrink-0 items-center gap-1.5 px-3 text-xs font-semibold text-cyan-200"
           >
             <Share2 className="h-3.5 w-3.5" />
-            分享复盘
+            分享
           </button>
         </div>
 
         <div className="tabular-nums mt-3 grid grid-cols-3 gap-2 text-center">
           <div className="glass-subcard p-2.5">
-            <div className="text-[11px] text-slate-300">腰围 10日</div>
+            <div className="text-[11px] text-slate-300">10天腰围</div>
             <div className="mt-0.5 text-sm font-bold text-cyan-200">
               {review10d.waistChangeCm > 0 ? `+${review10d.waistChangeCm}` : review10d.waistChangeCm}cm
             </div>
           </div>
           <div className="glass-subcard p-2.5">
-            <div className="text-[11px] text-slate-300">四大 e1RM</div>
+            <div className="text-[11px] text-slate-300">力量变化</div>
             <div className="mt-0.5 text-sm font-bold text-emerald-300">
               {review10d.coreE1rmChangePct >= 0 ? '+' : ''}
               {review10d.coreE1rmChangePct}%
             </div>
           </div>
           <div className="glass-subcard p-2.5">
-            <div className="text-[11px] text-slate-300">蛋白达标率</div>
+            <div className="text-[11px] text-slate-300">蛋白达标</div>
             <div className="mt-0.5 text-sm font-bold text-white">
               {review10d.proteinAdherencePct}%
             </div>
@@ -534,27 +555,27 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
 
         <p className="mt-3 rounded-2xl border border-cyan-300/30 bg-cyan-500/12 p-3 text-xs leading-relaxed text-cyan-50">
-          {review10d.recommendationZh}
+          💡 {review10d.recommendationZh}
         </p>
 
         <div className="mt-3 border-t border-white/12 pt-3">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-white">
-              6 周周期状态 · W{state.settings.currentWeek}
+              疲劳自检与恢复周提醒（第 {state.settings.currentWeek}/6 周）
             </span>
             <span
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+              className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                 deloadEval.shouldDeload
                   ? 'bg-amber-500/25 text-amber-200'
                   : 'bg-emerald-500/20 text-emerald-200'
               }`}
             >
-              {deloadEval.shouldDeload
-                ? `触发减载 (${deloadEval.triggeredCount}/3)`
-                : `状态良好 (${deloadEval.triggeredCount}/3)`}
+              {deloadEval.shouldDeload ? '建议本周减量恢复' : '身体恢复良好'}
             </span>
           </div>
-          <p className="mt-1.5 text-xs text-slate-300">{deloadEval.prescriptionZh}</p>
+          <p className="mt-1 text-[11px] text-slate-300">
+            连续练 5 周后第 6 周自动降量防受伤；勾选下面 3 项确认是否已恢复：
+          </p>
           <div className="mt-2.5 space-y-1.5">
             {deloadEval.selfCheckQuestions.map((q, idx) => {
               const checked = state.settings.deloadSelfCheck[idx];
