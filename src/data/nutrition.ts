@@ -256,11 +256,150 @@ export const XIAOXIANG_7DAY_MENU: XiaoxiangDayMenu[] = [
     hasFish: false,
     shoppingItems: [
       { id: 'd7_veg', name: '娃娃菜 + 白玉菇/蟹味菇', qty: '300g', tag: '暖锅' },
-      { id: 'd7_banana', name: '香蕉', qty: '2根', tag: '练前碳水' },
+      { id: 'd7_seaweed', name: '免洗头水紫菜干', qty: '1小撮(5g)', tag: '碘来源' },
+      { id: 'd7_banana', name: '小象香蕉', qty: '1~2根', tag: '练前碳水' },
     ],
     dormPotTip: '菌菇与娃娃菜同锅慢炖 7 分钟，天然提鲜几乎无需额外加盐。',
   },
 ];
+
+export interface FullShoppingEntry {
+  id: string;
+  name: string;
+  qty: string;
+  tag: string;
+  category: 'fresh' | 'staple' | 'pantry';
+}
+
+/**
+ * 获取单日完整采买清单（小象超市当日生鲜 + 当日全部固定主食/肉蛋奶 + 干货补剂核对）
+ */
+export function getDailyFullShoppingList(day: XiaoxiangDayMenu): FullShoppingEntry[] {
+  const fresh: FullShoppingEntry[] = day.shoppingItems.map((item) => ({
+    ...item,
+    category: 'fresh',
+  }));
+
+  const isTrain = day.isTrainingDay;
+  const chickenPacks = day.hasFish ? 1 : 2; // D3 替晚鸡胸, D6 替午鸡胸
+  const noodlePacks = isTrain ? 4 : 2; // 训练日午2+晚2=4包, 休息日午1+晚1=2包
+  const toastSlices = isTrain ? 2 : 1;
+
+  const staples: FullShoppingEntry[] = [
+    {
+      id: `${day.code}_toast`,
+      name: '焙脆园酵母蛋白全麦吐司',
+      qty: `${toastSlices}片 (${toastSlices * 50}g)`,
+      tag: '早餐主食',
+      category: 'staple',
+    },
+    {
+      id: `${day.code}_milk`,
+      name: '完达山纯牛奶',
+      qty: '1盒 (200mL)',
+      tag: '早餐热饮',
+      category: 'staple',
+    },
+    {
+      id: `${day.code}_noodles`,
+      name: '冷卡 0 脂荞麦面',
+      qty: `${noodlePacks}包 (${noodlePacks * 60}g)`,
+      tag: isTrain ? '午2包+晚2包' : '休息日午1+晚1',
+      category: 'staple',
+    },
+    {
+      id: `${day.code}_duck`,
+      name: '光合力量去皮鸭腿',
+      qty: '1包 (110g)',
+      tag: '午餐蛋白',
+      category: 'staple',
+    },
+    {
+      id: `${day.code}_chicken`,
+      name: '光合力量即食鸡胸肉',
+      qty: `${chickenPacks}包 (${chickenPacks * 100}g)`,
+      tag: day.hasFish ? '另1包已换低汞鱼' : '午1包+晚1包',
+      category: 'staple',
+    },
+    {
+      id: `${day.code}_beef`,
+      name: '原初家牛五香卤牛肉',
+      qty: '1包 (100g)',
+      tag: '晚餐红肉(配维C)',
+      category: 'staple',
+    },
+    {
+      id: `${day.code}_sweetpotato`,
+      name: '炭时光蒸红薯条',
+      qty: '1份 (50g)',
+      tag: '练前/加餐碳水',
+      category: 'staple',
+    },
+  ];
+
+  const pantry: FullShoppingEntry[] = [
+    {
+      id: `${day.code}_cocoa_flax`,
+      name: '平衡大师生可可粉 5g + 西乡街熟黄金亚麻籽粉 20g',
+      qty: '1份',
+      tag: '早餐冲调',
+      category: 'pantry',
+    },
+    {
+      id: `${day.code}_iodine`,
+      name: '干裙带菜 / 紫菜 / 海带结',
+      qty: day.hasIodine ? '今日必吃(5~10g)' : '常备库存',
+      tag: '碘来源',
+      category: 'pantry',
+    },
+    {
+      id: `${day.code}_supps`,
+      name: 'D3(2000IU) + 复合B族 + 维C(100mg) + 钙片',
+      qty: '每日份',
+      tag: '补剂库存核对',
+      category: 'pantry',
+    },
+  ];
+
+  return [...fresh, ...staples, ...pantry];
+}
+
+/**
+ * 7 日全周期汇总采购单（方便一次性核对网购囤货 + 小象超市分日生鲜）
+ */
+export function getWeeklyConsolidatedShoppingList(): {
+  freshWeekly: FullShoppingEntry[];
+  stapleWeekly: FullShoppingEntry[];
+  pantryWeekly: FullShoppingEntry[];
+} {
+  const freshWeekly: FullShoppingEntry[] = [
+    { id: 'wk_f1', name: '冰鲜三文鱼排（D3 · 严禁金枪鱼）', qty: '120g', tag: 'EPA/DHA鱼日', category: 'fresh' },
+    { id: 'wk_f2', name: '去骨青花鱼或鲈鱼柳（D6 · 严禁金枪鱼）', qty: '130g', tag: 'EPA/DHA鱼日', category: 'fresh' },
+    { id: 'wk_f3', name: '上海青(D1) / 娃娃菜(D2,D7) / 菠菜(D3)', qty: '各300g (共1.2kg)', tag: '深绿叶菜', category: 'fresh' },
+    { id: 'wk_f4', name: '生菜(D4) / 油麦菜(D5) / 芥兰(D6)', qty: '各300g (共900g)', tag: '深绿叶菜', category: 'fresh' },
+    { id: 'wk_f5', name: '小象香蕉', qty: '6~8根', tag: '训练日练前', category: 'fresh' },
+    { id: 'wk_f6', name: '鲜鸡蛋(3枚) + 内酯豆腐(1盒) + 番茄冬瓜菌菇', qty: '暖汤组合', tag: '电煮锅暖汤', category: 'fresh' },
+  ];
+
+  const stapleWeekly: FullShoppingEntry[] = [
+    { id: 'wk_s1', name: '冷卡 0 脂荞麦面（60g/包）', qty: '26 包', tag: '6训练日×4 + 1休息日×2', category: 'staple' },
+    { id: 'wk_s2', name: '光合力量即食鸡胸肉（100g/包）', qty: '12 包', tag: 'D3/D6各减1包换鱼', category: 'staple' },
+    { id: 'wk_s3', name: '光合力量去皮鸭腿（110g/包）', qty: '7 包', tag: '每日午餐1包', category: 'staple' },
+    { id: 'wk_s4', name: '原初家牛五香卤牛肉（100g/包）', qty: '7 包', tag: '每日晚餐1包', category: 'staple' },
+    { id: 'wk_s5', name: '焙脆园酵母蛋白全麦吐司（50g/片）', qty: '13 片', tag: '6训练日×2 + 1休息日×1', category: 'staple' },
+    { id: 'wk_s6', name: '完达山纯牛奶（200mL/盒）', qty: '7 盒', tag: '每日早餐1盒', category: 'staple' },
+    { id: 'wk_s7', name: '炭时光蒸红薯条（50g/份）', qty: '7 份', tag: '每日练前/加餐', category: 'staple' },
+  ];
+
+  const pantryWeekly: FullShoppingEntry[] = [
+    { id: 'wk_p1', name: '平衡大师生可可粉 + 西乡街熟黄金亚麻籽粉', qty: '35g + 140g', tag: '早餐一周用量', category: 'pantry' },
+    { id: 'wk_p2', name: '裙带菜干 / 紫菜干 / 海带结', qty: '每周3~4次', tag: '碘来源常备', category: 'pantry' },
+    { id: 'wk_p3', name: '老姜 + 蒜瓣 + 少量低钠酱油/香油', qty: '1套', tag: '去腥提鲜控钠', category: 'pantry' },
+    { id: 'wk_p4', name: '补剂核对：D3 / 复合B族 / 维C 100mg / 钙片', qty: '7日份', tag: '钙片避牛肉≥2h', category: 'pantry' },
+  ];
+
+  return { freshWeekly, stapleWeekly, pantryWeekly };
+}
 
 function daysAgoIso(daysAgo: number, baseDate: Date = new Date()): string {
   const d = new Date(baseDate);

@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ChevronUp,
   Circle,
+  Copy,
   Edit3,
   Footprints,
   Moon,
@@ -17,7 +18,13 @@ import {
 } from 'lucide-react';
 import { GlowingRingSvg } from '../components/ChartsSvg';
 import { ModalPortal } from '../components/ModalPortal';
-import { DORM_FIXED_MEALS, XIAOXIANG_7DAY_MENU } from '../data/nutrition';
+import {
+  DORM_FIXED_MEALS,
+  XIAOXIANG_7DAY_MENU,
+  getDailyFullShoppingList,
+  getWeeklyConsolidatedShoppingList,
+  type FullShoppingEntry,
+} from '../data/nutrition';
 import type { AppStateV3, CustomFoodItem, NutritionDayLog } from '../types/schema';
 
 interface NutritionViewProps {
@@ -33,6 +40,11 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
     ((new Date().getDay() + 6) % 7) + 1
   );
   const [showShoppingModal, setShowShoppingModal] = useState(false);
+  const [shoppingMode, setShoppingMode] = useState<'daily' | 'weekly'>('daily');
+  const [customShopping, setCustomShopping] = useState<FullShoppingEntry[]>([]);
+  const [newShopName, setNewShopName] = useState('');
+  const [newShopQty, setNewShopQty] = useState('');
+  const [copiedShopHint, setCopiedShopHint] = useState(false);
   const [showEditStatsModal, setShowEditStatsModal] = useState(false);
   const [expandedMealIdx, setExpandedMealIdx] = useState<number | null>(0);
   const [addingMealIdx, setAddingMealIdx] = useState<number | null>(null);
@@ -97,6 +109,13 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
   const currentDayMenu =
     XIAOXIANG_7DAY_MENU.find((d) => d.dayIndex === selectedMenuDay) ?? XIAOXIANG_7DAY_MENU[0];
 
+  const fullDailyShopping = useMemo(
+    () => [...getDailyFullShoppingList(currentDayMenu), ...customShopping],
+    [currentDayMenu, customShopping]
+  );
+
+  const weeklyShopping = useMemo(() => getWeeklyConsolidatedShoppingList(), []);
+
   const mealsChecked: [boolean, boolean, boolean, boolean] = todayLog.mealsChecked ?? [
     true,
     true,
@@ -114,7 +133,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
   const kcalReached = todayLog.caloriesKcal >= targetKcalMin - 80;
 
   const shoppingChecked = todayLog.shoppingChecked ?? {};
-  const pendingShoppingCount = currentDayMenu.shoppingItems.filter(
+  const pendingShoppingCount = fullDailyShopping.filter(
     (item) => !shoppingChecked[item.id]
   ).length;
 
@@ -734,95 +753,215 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
         </div>
       </section>
 
-      {/* 7-Day Xiaoxiang Supermarket Modal (Portal z-[999], NEVER overlaps BottomNav!) */}
+      {/* Complete Daily & 7-Day Xiaoxiang Supermarket Modal (Portal z-[999]) */}
       <ModalPortal
         open={showShoppingModal}
         onClose={() => setShowShoppingModal(false)}
-        title="7 日小象超市温食与采买单"
-        subtitle="宿舍低功率电煮锅专属方案 · 绝对禁金枪鱼"
+        title="完整采买清单（小象生鲜 + 宿舍囤货）"
+        subtitle="包含当日生鲜、全部固定主食肉蛋奶与一周汇总用量"
       >
         <div className="space-y-3">
-          <div className="flex items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-[11px] text-rose-100">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
-            <span>硬性铁律：绝对禁用金枪鱼；D3/D6 固定摄入低汞三文鱼/青花鱼/鲈鱼。</span>
-          </div>
-
-          {/* 7-column compact grid — fits D1..D7 completely with ZERO horizontal cut-off */}
-          <div className="grid grid-cols-7 gap-1">
-            {XIAOXIANG_7DAY_MENU.map((day) => (
+          {/* Mode Switcher: Daily Full vs 7-Day Consolidated */}
+          <div className="flex items-center gap-2">
+            <div className="glass-pill flex flex-1 p-1">
               <button
-                key={day.code}
                 type="button"
-                onClick={() => setSelectedMenuDay(day.dayIndex)}
-                className={`min-h-[36px] rounded-xl text-xs font-bold transition ${
-                  selectedMenuDay === day.dayIndex
-                    ? 'border border-cyan-300/70 bg-cyan-500/30 text-white'
-                    : 'border border-white/15 bg-white/8 text-slate-300'
+                onClick={() => setShoppingMode('daily')}
+                className={`min-h-[34px] flex-1 rounded-full text-xs font-bold transition ${
+                  shoppingMode === 'daily' ? 'glass-nav-active text-white' : 'text-slate-300'
                 }`}
               >
-                {day.code}
+                当日全量清单 ({fullDailyShopping.length}项)
               </button>
-            ))}
+              <button
+                type="button"
+                onClick={() => setShoppingMode('weekly')}
+                className={`min-h-[34px] flex-1 rounded-full text-xs font-bold transition ${
+                  shoppingMode === 'weekly' ? 'glass-nav-active text-white' : 'text-slate-300'
+                }`}
+              >
+                7日汇总囤货
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const list =
+                  shoppingMode === 'daily'
+                    ? fullDailyShopping
+                    : [
+                        ...weeklyShopping.freshWeekly,
+                        ...weeklyShopping.stapleWeekly,
+                        ...weeklyShopping.pantryWeekly,
+                      ];
+                const text = [
+                  shoppingMode === 'daily'
+                    ? `【FitForge ${currentDayMenu.code} 完整采买清单】`
+                    : '【FitForge 7日汇总采购清单】',
+                  ...list.map(
+                    (it) => `${shoppingChecked[it.id] ? '✅' : '⬜'} ${it.name} — ${it.qty} (${it.tag})`
+                  ),
+                ].join('\n');
+                navigator.clipboard?.writeText(text).catch(() => {});
+                setCopiedShopHint(true);
+                setTimeout(() => setCopiedShopHint(false), 2000);
+              }}
+              className="glass-pill inline-flex min-h-[40px] shrink-0 items-center gap-1 px-3 text-xs font-semibold text-cyan-200"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              {copiedShopHint ? '已复制' : '复制'}
+            </button>
           </div>
 
-          <div className="glass-subcard space-y-2 p-3.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <span className="font-bold text-white">
-                {currentDayMenu.code} · {currentDayMenu.dayTypeLabel}
-              </span>
-              <span className="tabular-nums text-cyan-200">
-                {currentDayMenu.targetKcal} kcal / 蛋白 {currentDayMenu.targetProteinG}g
-              </span>
-            </div>
-            <div className="text-slate-200">🥬 蔬果：{currentDayMenu.greensDish}</div>
-            <div className="text-slate-200">🍲 暖汤：{currentDayMenu.warmSoup}</div>
-            {currentDayMenu.fishSwap && (
-              <div className="rounded-lg bg-sky-500/20 px-2.5 py-1.5 text-sky-100">
-                🐟 {currentDayMenu.fishSwap}
-              </div>
-            )}
-            <div className="text-[11px] text-amber-200/90">
-              ⚡ 电煮锅提示：{currentDayMenu.dormPotTip}
-            </div>
+          <div className="flex items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-[11px] text-rose-100">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
+            <span>铁律：绝对禁用金枪鱼；D3/D6 固定吃低汞三文鱼/青花鱼/鲈鱼。</span>
           </div>
 
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-slate-300">
-              今日小象超市待买清单（勾选即入篮）
-            </div>
-            {currentDayMenu.shoppingItems.map((item) => {
-              const bought = Boolean(shoppingChecked[item.id]);
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => toggleShoppingItem(item.id)}
-                  className="glass-subcard flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left"
-                >
-                  <div className="min-w-0">
-                    <div
-                      className={`truncate text-sm font-semibold ${
-                        bought ? 'text-slate-400 line-through' : 'text-white'
-                      }`}
-                    >
-                      {item.name}
-                    </div>
-                    <div className="text-[11px] text-slate-300">
-                      {item.qty} · {item.tag}
-                    </div>
-                  </div>
-                  <span
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
-                      bought
-                        ? 'border-emerald-400 bg-emerald-400 text-slate-950'
-                        : 'border-white/30'
+          {shoppingMode === 'daily' && (
+            <>
+              <div className="grid grid-cols-7 gap-1">
+                {XIAOXIANG_7DAY_MENU.map((day) => (
+                  <button
+                    key={day.code}
+                    type="button"
+                    onClick={() => setSelectedMenuDay(day.dayIndex)}
+                    className={`min-h-[36px] rounded-xl text-xs font-bold transition ${
+                      selectedMenuDay === day.dayIndex
+                        ? 'border border-cyan-300/70 bg-cyan-500/30 text-white'
+                        : 'border border-white/15 bg-white/8 text-slate-300'
                     }`}
                   >
-                    {bought && <Check className="h-4 w-4 stroke-[3]" />}
+                    {day.code}
+                  </button>
+                ))}
+              </div>
+
+              <div className="glass-subcard space-y-1.5 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  <span className="font-bold text-white">
+                    {currentDayMenu.code} · {currentDayMenu.dayTypeLabel}
                   </span>
-                </button>
-              );
-            })}
+                  <span className="tabular-nums text-cyan-200">
+                    {currentDayMenu.targetKcal} kcal / 蛋白 {currentDayMenu.targetProteinG}g
+                  </span>
+                </div>
+                <div className="text-slate-200">🥬 蔬果：{currentDayMenu.greensDish}</div>
+                <div className="text-slate-200">🍲 暖汤：{currentDayMenu.warmSoup}</div>
+                {currentDayMenu.fishSwap && (
+                  <div className="rounded-lg bg-sky-500/20 px-2.5 py-1 text-sky-100">
+                    🐟 {currentDayMenu.fishSwap}
+                  </div>
+                )}
+                <div className="text-[11px] text-amber-200/90">
+                  ⚡ 电煮锅：{currentDayMenu.dormPotTip}
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Categorized Checklist Sections */}
+          {(shoppingMode === 'daily'
+            ? [
+                {
+                  title: '🥬 1. 小象超市今日生鲜必买',
+                  items: fullDailyShopping.filter((i) => i.category === 'fresh'),
+                },
+                {
+                  title: '🥩 2. 今日全套主食与肉蛋奶（核对库存，缺了就买）',
+                  items: fullDailyShopping.filter((i) => i.category === 'staple'),
+                },
+                {
+                  title: '🧂 3. 冲调干货 / 碘来源与补剂核对',
+                  items: fullDailyShopping.filter((i) => i.category === 'pantry'),
+                },
+              ]
+            : [
+                { title: '🥬 1. 一周小象超市生鲜与低汞鱼汇总', items: weeklyShopping.freshWeekly },
+                { title: '🥩 2. 一周固定主食与肉蛋奶囤货总量', items: weeklyShopping.stapleWeekly },
+                { title: '🧂 3. 一周冲调、海藻碘与补剂核对', items: weeklyShopping.pantryWeekly },
+              ]
+          ).map((group) => (
+            <div key={group.title} className="space-y-1.5">
+              <div className="text-xs font-bold text-cyan-200">{group.title}</div>
+              {group.items.map((item) => {
+                const bought = Boolean(shoppingChecked[item.id]);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => toggleShoppingItem(item.id)}
+                    className="glass-subcard flex min-h-[46px] w-full items-center justify-between gap-2 px-3 py-2 text-left"
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className={`text-[13px] font-semibold leading-snug ${
+                          bought ? 'text-slate-400 line-through' : 'text-white'
+                        }`}
+                      >
+                        {item.name}
+                      </div>
+                      <div className="tabular-nums text-[11px] text-slate-300">
+                        {item.qty} · {item.tag}
+                      </div>
+                    </div>
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                        bought
+                          ? 'border-emerald-400 bg-emerald-400 text-slate-950'
+                          : 'border-white/30'
+                      }`}
+                    >
+                      {bought && <Check className="h-4 w-4 stroke-[3]" />}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+
+          {/* Add Custom Shopping Item */}
+          <div className="space-y-2 border-t border-white/14 pt-3">
+            <div className="text-xs font-semibold text-slate-300">手动补充想买的东西</div>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={newShopName}
+                onChange={(e) => setNewShopName(e.target.value)}
+                placeholder="物品名（如：脱脂酸奶 / 苹果）"
+                className="min-h-[40px] min-w-0 flex-1 rounded-xl border border-white/20 bg-white/10 px-3 text-xs text-white placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+              <input
+                type="text"
+                value={newShopQty}
+                onChange={(e) => setNewShopQty(e.target.value)}
+                placeholder="数量"
+                className="min-h-[40px] w-20 shrink-0 rounded-xl border border-white/20 bg-white/10 px-2.5 text-xs text-white placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const n = newShopName.trim();
+                  if (!n) return;
+                  setCustomShopping((prev) => [
+                    ...prev,
+                    {
+                      id: `custom_shop_${Date.now()}`,
+                      name: n,
+                      qty: newShopQty.trim() || '1份',
+                      tag: '自定义添加',
+                      category: 'fresh',
+                    },
+                  ]);
+                  setNewShopName('');
+                  setNewShopQty('');
+                }}
+                className="min-h-[40px] shrink-0 rounded-xl bg-cyan-400 px-3 text-xs font-bold text-slate-950"
+              >
+                添加
+              </button>
+            </div>
           </div>
         </div>
       </ModalPortal>
