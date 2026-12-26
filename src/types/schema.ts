@@ -192,6 +192,15 @@ export interface WorkoutLog {
   prCount: number;
 }
 
+export interface CustomFoodItem {
+  id: string;
+  mealIdx: number;
+  name: string;
+  proteinG: number;
+  kcal: number;
+  checked: boolean;
+}
+
 export interface NutritionDayLog {
   date: string; // YYYY-MM-DD
   isTrainingDay: boolean;
@@ -209,6 +218,8 @@ export interface NutritionDayLog {
   d3Taken?: boolean;
   bComplexTaken?: boolean;
   mealsChecked?: [boolean, boolean, boolean, boolean];
+  foodItemsChecked?: Record<string, boolean>;
+  customFoodLogs?: CustomFoodItem[];
   shoppingChecked?: Record<string, boolean>;
   steps: number;
   sleepHours: number;
@@ -221,8 +232,15 @@ export interface BodyMetricEntry {
   note?: string;
 }
 
+export type PlanTemplateId =
+  | '4on_1off_standard'
+  | '4on_1off_compact'
+  | 'ppl_3day'
+  | 'upper_lower';
+
 export interface AppSettings {
   theme: 'liquid_glass' | 'light_high_contrast';
+  planTemplate?: PlanTemplateId;
   barWeightKg: number;
   availablePlatesKg: number[];
   hapticsEnabled: boolean;

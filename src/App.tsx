@@ -465,6 +465,16 @@ export const App: React.FC = () => {
     [commitState]
   );
 
+  const handleUpdateProfile = useCallback(
+    (patch: Partial<AppStateV3['userProfile']>) => {
+      commitState((prev) => ({
+        ...prev,
+        userProfile: { ...prev.userProfile, ...patch },
+      }));
+    },
+    [commitState]
+  );
+
   const handleImportState = useCallback(
     (imported: AppStateV3) => {
       commitState(() => imported);
@@ -524,6 +534,11 @@ export const App: React.FC = () => {
             onOpenDiagnosis={() => setActiveTab('search')}
             onOpenNutrition={() => setActiveTab('nutrition')}
             onResetRestTimer={handleResetRestTimer}
+            onSelectPlanTemplate={(tpl) => {
+              handleUpdateSettings({ planTemplate: tpl });
+              showToast('已切换训练计划模板');
+            }}
+            onSelectNextDayType={(dt) => handleUpdateSettings({ nextDayType: dt })}
           />
         )}
 
@@ -555,6 +570,7 @@ export const App: React.FC = () => {
             onAddWaistMetric={handleAddWaistMetric}
             onImportState={handleImportState}
             onUpdateSettings={handleUpdateSettings}
+            onUpdateProfile={handleUpdateProfile}
             onNotify={showToast}
           />
         )}

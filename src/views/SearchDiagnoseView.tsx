@@ -153,7 +153,7 @@ export const SearchDiagnoseView: React.FC<SearchDiagnoseViewProps> = ({
         : 'border-rose-400/60 bg-rose-500/25 text-rose-100';
 
   return (
-    <div className="space-y-4 pb-28">
+    <div className="space-y-4 pb-36">
       {/* Header matching Screen 05 */}
       <header className="pt-1">
         <span className="text-xs font-medium text-slate-300">FitForge Pro</span>

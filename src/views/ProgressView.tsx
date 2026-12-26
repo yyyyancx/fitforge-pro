@@ -1,15 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Calculator,
   CheckCircle2,
   Download,
   Dumbbell,
+  Edit3,
   FileSpreadsheet,
   Info,
+  Moon,
   Settings2,
   Share2,
   ShieldCheck,
   Sun,
-  Moon,
   Trophy,
   Upload,
 } from 'lucide-react';
@@ -19,6 +21,8 @@ import {
   SparklineCurveSvg,
   VolumeBarsSvg,
 } from '../components/ChartsSvg';
+import { ModalPortal } from '../components/ModalPortal';
+import { OneRmCalculatorModal } from '../components/OneRmCalculatorModal';
 import {
   calcE1RM,
   calcWeeklyMuscleVolume,
@@ -33,13 +37,14 @@ import {
   parseAndDiffImport,
   type ImportDiffPreview,
 } from '../services/storage';
-import type { AppStateV3, AppSettings } from '../types/schema';
+import type { AppSettings, AppStateV3, UserProfile } from '../types/schema';
 
 interface ProgressViewProps {
   state: AppStateV3;
-  onAddWaistMetric: (waistCm: number) => void;
+  onAddWaistMetric: (waistCm: number, weightKg?: number) => void;
   onImportState: (newState: AppStateV3) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -48,16 +53,72 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   onAddWaistMetric,
   onImportState,
   onUpdateSettings,
+  onUpdateProfile,
   onNotify,
 }) => {
   const [range, setRange] = useState<'30d' | '90d' | 'all'>('30d');
   const [showDataDrawer, setShowDataDrawer] = useState(false);
+  const [showOneRmModal, setShowOneRmModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
   const [showWaistInput, setShowWaistInput] = useState(false);
   const [waistDraft, setWaistDraft] = useState(
     String(state.bodyMetrics[state.bodyMetrics.length - 1]?.waistCm ?? 81.2)
   );
   const [importPreview, setImportPreview] = useState<ImportDiffPreview | null>(null);
   const [lastExportHash, setLastExportHash] = useState<string | null>(null);
+
+  const [profileDraft, setProfileDraft] = useState({
+    weightKg: String(state.userProfile.weightKg),
+    proteinMin: String(state.userProfile.proteinTargetG[0]),
+    proteinMax: String(state.userProfile.proteinTargetG[1]),
+    trainKcalMin: String(state.userProfile.trainKcalTarget[0]),
+    trainKcalMax: String(state.userProfile.trainKcalTarget[1]),
+    restKcal: String(state.userProfile.restKcalTarget),
+    barWeightKg: String(state.settings.barWeightKg),
+    currentWeek: String(state.settings.currentWeek),
+    consecutiveTrainDays: String(state.settings.consecutiveTrainDays),
+  });
+
+  const openProfileModal = () => {
+    setProfileDraft({
+      weightKg: String(state.userProfile.weightKg),
+      proteinMin: String(state.userProfile.proteinTargetG[0]),
+      proteinMax: String(state.userProfile.proteinTargetG[1]),
+      trainKcalMin: String(state.userProfile.trainKcalTarget[0]),
+      trainKcalMax: String(state.userProfile.trainKcalTarget[1]),
+      restKcal: String(state.userProfile.restKcalTarget),
+      barWeightKg: String(state.settings.barWeightKg),
+      currentWeek: String(state.settings.currentWeek),
+      consecutiveTrainDays: String(state.settings.consecutiveTrainDays),
+    });
+    setShowProfileModal(true);
+  };
+
+  const handleSaveProfile = () => {
+    const w = Math.max(30, Number((parseFloat(profileDraft.weightKg) || 74).toFixed(1)));
+    const pMin = Math.max(50, Math.round(parseFloat(profileDraft.proteinMin) || 143));
+    const pMax = Math.max(pMin, Math.round(parseFloat(profileDraft.proteinMax) || 149));
+    const kMin = Math.max(1200, Math.round(parseFloat(profileDraft.trainKcalMin) || 2280));
+    const kMax = Math.max(kMin, Math.round(parseFloat(profileDraft.trainKcalMax) || 2380));
+    const rKcal = Math.max(1200, Math.round(parseFloat(profileDraft.restKcal) || 1960));
+    const barW = Math.max(5, Number((parseFloat(profileDraft.barWeightKg) || 20).toFixed(1)));
+    const wk = Math.min(6, Math.max(1, parseInt(profileDraft.currentWeek, 10) || 1));
+    const streak = Math.min(4, Math.max(0, parseInt(profileDraft.consecutiveTrainDays, 10) || 0));
+
+    onUpdateProfile({
+      weightKg: w,
+      proteinTargetG: [pMin, pMax],
+      trainKcalTarget: [kMin, kMax],
+      restKcalTarget: rKcal,
+    });
+    onUpdateSettings({
+      barWeightKg: barW,
+      currentWeek: wk,
+      consecutiveTrainDays: streak,
+    });
+    setShowProfileModal(false);
+    onNotify('个人基线与周期参数已更新');
+  };
 
   const nowMs = Date.now();
 
@@ -68,7 +129,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     return state.workouts.filter((w) => Date.parse(`${w.date}T12:00:00Z`) >= cutoff);
   }, [state.workouts, range, nowMs]);
 
-  // Core e1RM series (Bench / Squat / Weighted Pull-up)
   const coreSeries = useMemo(() => {
     const collect = (id: string, fallback: number[]) => {
       const vals: number[] = [];
@@ -118,7 +178,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     };
   }, [filteredWorkouts]);
 
-  // Fasting waist metrics
   const waistValues = useMemo(
     () => state.bodyMetrics.map((m) => m.waistCm),
     [state.bodyMetrics]
@@ -129,7 +188,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       ? Number((latestWaist - waistValues[Math.max(0, waistValues.length - 4)]).toFixed(1))
       : -0.6;
 
-  // 30-day workout completion rate (24 planned in 30 days)
   const completedIn30 = useMemo(() => {
     const cutoff = nowMs - 30 * 86400_000;
     return state.workouts.filter((w) => Date.parse(`${w.date}T12:00:00Z`) >= cutoff).length;
@@ -140,13 +198,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     [state.workouts]
   );
 
-  // Weekly muscle volume (MEV/MAV/MRV)
   const weeklyVolume = useMemo(
     () => calcWeeklyMuscleVolume(state.workouts, state.exercises, nowMs),
     [state.workouts, state.exercises, nowMs]
   );
 
-  // 10-Day Tan Chengyi Review
   const review10d = useMemo(
     () =>
       compute10DayReview({
@@ -159,7 +215,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     [state.bodyMetrics, state.workouts, state.nutritionLogs, state.userProfile.proteinTargetG, nowMs]
   );
 
-  // Deload triggers
   const deloadEval = useMemo(() => {
     const last7Cutoff = nowMs - 7 * 86400_000;
     const redDays = state.workouts.filter(
@@ -184,7 +239,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
     });
   }, [state.workouts, state.nutritionLogs, state.settings.currentWeek, nowMs]);
 
-  // 4-on-1-off 24-slot heatmap grid matching Screen 03
   const cycleSlots = useMemo(() => {
     const seq = ['推', '拉', '腿', '上肢', '休'] as const;
     return Array.from({ length: 25 }, (_, i) => {
@@ -240,31 +294,48 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
   };
 
   return (
-    <div className="space-y-4 pb-28">
-      {/* Header matching Screen 03 */}
-      <header className="flex items-start justify-between pt-1">
-        <div>
+    <div className="space-y-4 pb-36">
+      {/* Header */}
+      <header className="flex items-start justify-between gap-2 pt-1">
+        <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
             <Dumbbell className="h-3.5 w-3.5 text-cyan-300" />
             <span>FitForge Pro</span>
           </div>
-          <h1 className="mt-0.5 text-[28px] font-bold leading-tight text-white">进度数据</h1>
-          <p className="mt-0.5 text-[13px] text-slate-300">
-            {state.userProfile.weightKg}kg · 增肌增力 · 练四休一
-          </p>
+          <h1 className="mt-0.5 text-[26px] font-bold leading-tight text-white">进度数据</h1>
+          <button
+            type="button"
+            onClick={openProfileModal}
+            className="mt-0.5 inline-flex items-center gap-1 text-[12px] text-cyan-200"
+          >
+            <span>
+              {state.userProfile.weightKg}kg · W{state.settings.currentWeek} · 练四休一
+            </span>
+            <Edit3 className="h-3 w-3" />
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowDataDrawer(true)}
-          aria-label="数据备份、迁移与设置"
-          className="glass-pill flex h-12 w-12 items-center justify-center text-white active:scale-95"
-        >
-          <Settings2 className="h-5 w-5" />
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowOneRmModal(true)}
+            className="glass-pill inline-flex h-11 items-center gap-1.5 px-3 text-xs font-semibold text-amber-100 active:scale-95"
+          >
+            <Calculator className="h-4 w-4 text-amber-300" />
+            1RM
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDataDrawer(true)}
+            aria-label="数据备份、迁移与设置"
+            className="glass-pill flex h-11 w-11 items-center justify-center text-white active:scale-95"
+          >
+            <Settings2 className="h-5 w-5" />
+          </button>
+        </div>
       </header>
 
-      {/* Time Range Segmented Pill (30天 / 90天 / 全部) */}
+      {/* Time Range Segmented Pill */}
       <div className="glass-pill flex items-center p-1">
         {(
           [
@@ -277,7 +348,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             key={item.id}
             type="button"
             onClick={() => setRange(item.id)}
-            className={`min-h-[38px] flex-1 rounded-full text-xs font-semibold transition ${
+            className={`min-h-[36px] flex-1 rounded-full text-xs font-semibold transition ${
               range === item.id ? 'glass-nav-active text-white' : 'text-slate-300'
             }`}
           >
@@ -286,14 +357,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         ))}
       </div>
 
-      {/* Core Exercises e1RM Multi-Line SVG Curve Card (matching Screen 03) */}
+      {/* Core Exercises e1RM Multi-Line SVG Curve Card */}
       <section className="glass-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <h2 className="text-[15px] font-bold text-white">核心动作 e1RM 曲线</h2>
             <Info className="h-3.5 w-3.5 text-slate-400" />
           </div>
-          <div className="tabular-nums flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+          <div className="tabular-nums flex flex-wrap items-center gap-1 text-[10px] font-semibold">
             <span className="rounded-md bg-blue-500/75 px-2 py-0.5 text-white">
               卧推 {coreSeries.latestBench}kg ↑
             </span>
@@ -316,11 +387,10 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
       </section>
 
       {/* Dual Metric Cards: Fasting Waistline + Workout Completion Rate Ring */}
-      <section className="grid grid-cols-2 gap-3.5">
-        {/* Fasting Waistline Card */}
-        <div className="glass-card flex flex-col justify-between p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[14px] font-semibold text-white">空腹腰围</span>
+      <section className="grid grid-cols-2 gap-3">
+        <div className="glass-card flex flex-col justify-between p-3.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-[13px] font-semibold text-white">空腹腰围</span>
             <button
               type="button"
               onClick={() => setShowWaistInput((v) => !v)}
@@ -330,7 +400,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             </button>
           </div>
           <div className="tabular-nums mt-1 flex items-baseline gap-1">
-            <span className="text-[26px] font-bold leading-none text-white">{latestWaist}</span>
+            <span className="text-[24px] font-bold leading-none text-white">{latestWaist}</span>
             <span className="text-xs text-slate-300">cm</span>
           </div>
           <div className="my-1">
@@ -338,7 +408,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
               values={waistValues}
               colorStart="#38bdf8"
               colorEnd="#67e8f9"
-              height={50}
+              height={46}
             />
           </div>
           <div className="tabular-nums text-[11px] text-slate-200/85">
@@ -349,10 +419,11 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
             <div className="mt-2 flex gap-1.5">
               <input
                 type="number"
+                inputMode="decimal"
                 step="0.1"
                 value={waistDraft}
                 onChange={(e) => setWaistDraft(e.target.value)}
-                className="tabular-nums w-full rounded-lg border border-white/25 bg-black/30 px-2 py-1 text-xs text-white"
+                className="tabular-nums min-w-0 flex-1 rounded-lg border border-white/25 bg-black/30 px-2 py-1 text-xs text-white"
               />
               <button
                 type="button"
@@ -363,7 +434,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                     setShowWaistInput(false);
                   }
                 }}
-                className="rounded-lg bg-cyan-400 px-2.5 text-xs font-bold text-slate-950"
+                className="shrink-0 rounded-lg bg-cyan-400 px-2.5 text-xs font-bold text-slate-950"
               >
                 存
               </button>
@@ -371,15 +442,14 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           )}
         </div>
 
-        {/* Workout Completion Rate Card */}
-        <div className="glass-card flex flex-col items-center justify-between p-4">
-          <div className="w-full text-left text-[14px] font-semibold text-white">训练完成率</div>
-          <div className="my-1.5">
+        <div className="glass-card flex flex-col items-center justify-between p-3.5">
+          <div className="w-full text-left text-[13px] font-semibold text-white">训练完成率</div>
+          <div className="my-1">
             <GlowingRingSvg
               value={completionPct}
               max={100}
-              size={104}
-              strokeWidth={9}
+              size={96}
+              strokeWidth={8}
               variant="completion"
               centerTop={`${completionPct}%`}
             />
@@ -391,7 +461,7 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
       </section>
 
-      {/* 4-on-1-off 30-Day Cycle Heatmap Card (matching Screen 03) */}
+      {/* 4-on-1-off 30-Day Cycle Heatmap Card */}
       <section className="glass-card p-4">
         <h2 className="text-[15px] font-bold text-white">练四休一周期热力图</h2>
         <div className="mt-3 grid grid-cols-5 gap-2">
@@ -420,21 +490,21 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
 
       {/* Weekly Muscle Group Volume MEV/MAV/MRV Bars */}
       <section className="glass-card p-4">
-        <div className="mb-3 flex items-center justify-between">
+        <div className="mb-3 flex items-center justify-between gap-2">
           <h2 className="text-[15px] font-bold text-white">本周肌群容量 (MEV / MAV / MRV)</h2>
-          <span className="text-[11px] text-slate-300">主 1.0× / 协 0.5×</span>
+          <span className="shrink-0 text-[11px] text-slate-300">主 1.0× / 协 0.5×</span>
         </div>
         <VolumeBarsSvg stats={Object.values(weeklyVolume.byGroup)} />
       </section>
 
       {/* Tan Chengyi 10-Day Review + Deload Self-Check Card */}
       <section className="glass-card p-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-[15px] font-bold text-white">谭成义式 10 日重塑复盘</h2>
           <button
             type="button"
             onClick={handleShareReview}
-            className="glass-pill inline-flex min-h-[36px] items-center gap-1.5 px-3 text-xs font-semibold text-cyan-200"
+            className="glass-pill inline-flex min-h-[34px] shrink-0 items-center gap-1.5 px-3 text-xs font-semibold text-cyan-200"
           >
             <Share2 className="h-3.5 w-3.5" />
             分享复盘
@@ -467,7 +537,6 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
           {review10d.recommendationZh}
         </p>
 
-        {/* Deload Trigger & 3-Question Self-Check */}
         <div className="mt-3 border-t border-white/12 pt-3">
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-white">
@@ -517,166 +586,221 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
         </div>
       </section>
 
-      {/* Backup, Import/Diff, Schema Migration & Settings Drawer */}
-      {showDataDrawer && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-4 backdrop-blur-sm">
-          <div className="glass-card max-h-[85vh] w-full max-w-[440px] overflow-y-auto p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">备份导出 · Schema v3 与设置</h3>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDataDrawer(false);
-                  setImportPreview(null);
-                }}
-                className="min-h-[40px] min-w-[40px] rounded-full bg-white/10 text-white"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Theme & Native toggles */}
-            <div className="mt-4 space-y-2.5">
-              <div className="glass-subcard flex items-center justify-between p-3">
-                <div className="flex items-center gap-2 text-xs text-white">
-                  {state.settings.theme === 'liquid_glass' ? (
-                    <Moon className="h-4 w-4 text-cyan-300" />
-                  ) : (
-                    <Sun className="h-4 w-4 text-amber-400" />
-                  )}
-                  <span>视觉风格（默认高透液态玻璃）</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateSettings({
-                      theme:
-                        state.settings.theme === 'liquid_glass'
-                          ? 'light_high_contrast'
-                          : 'liquid_glass',
-                    })
-                  }
-                  className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white"
-                >
-                  {state.settings.theme === 'liquid_glass' ? '液态玻璃' : '高对比浅色'}
-                </button>
-              </div>
-
-              <div className="glass-subcard flex items-center justify-between p-3 text-xs">
-                <span className="text-white">训练中屏幕常亮 (Wake Lock)</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onUpdateSettings({ wakeLockEnabled: !state.settings.wakeLockEnabled })
-                  }
-                  className={`rounded-full px-3 py-1 font-semibold ${
-                    state.settings.wakeLockEnabled
-                      ? 'bg-emerald-500/30 text-emerald-100'
-                      : 'bg-white/10 text-slate-300'
-                  }`}
-                >
-                  {state.settings.wakeLockEnabled ? '已开启' : '已关闭'}
-                </button>
-              </div>
-            </div>
-
-            {/* Export JSON / CSV */}
-            <div className="mt-4 space-y-2">
-              <div className="text-xs font-semibold text-slate-300">
-                离线数据导出（schemaVersion: 3 + SHA-256 校验）
-              </div>
-              <button
-                type="button"
-                onClick={handleExportJson}
-                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-cyan-400/50 bg-cyan-500/20 text-sm font-semibold text-white"
-              >
-                <Download className="h-4 w-4" />
-                导出全量 JSON 备份 (v3)
-              </button>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleExportCsv('workouts')}
-                  className="glass-subcard flex min-h-[44px] items-center justify-center gap-1.5 text-xs font-semibold text-white"
-                >
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-300" />
-                  训练记录 CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleExportCsv('nutrition')}
-                  className="glass-subcard flex min-h-[44px] items-center justify-center gap-1.5 text-xs font-semibold text-white"
-                >
-                  <FileSpreadsheet className="h-4 w-4 text-orange-300" />
-                  饮食打卡 CSV
-                </button>
-              </div>
-              {lastExportHash && (
-                <div className="break-all rounded-xl bg-black/30 p-2 text-[10px] text-slate-300">
-                  SHA-256: {lastExportHash}
-                </div>
-              )}
-            </div>
-
-            {/* Import JSON with Schema Validation & v2->v3 Migration */}
-            <div className="mt-4 space-y-2 border-t border-white/12 pt-4">
-              <div className="text-xs font-semibold text-slate-300">
-                导入备份 / v2 → v3 无损迁移
-              </div>
-              <label className="glass-subcard flex min-h-[48px] cursor-pointer items-center justify-center gap-2 text-sm font-semibold text-white">
-                <Upload className="h-4 w-4 text-cyan-300" />
-                <span>选择 JSON 备份文件（先校验并预览差异）</span>
+      {/* Edit Personal Baseline & Cycle Modal (Portal z-[999]) */}
+      <ModalPortal
+        open={showProfileModal}
+        onClose={() => setShowProfileModal(false)}
+        title="修改个人基线与训练周期"
+        subtitle="体重、蛋白/热量目标、杠铃空杆与当前训练周均可自定义"
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2.5">
+            {(
+              [
+                { key: 'weightKg', label: '当前体重 (kg)' },
+                { key: 'barWeightKg', label: '杠铃空杆重量 (kg)' },
+                { key: 'proteinMin', label: '蛋白下限 (g)' },
+                { key: 'proteinMax', label: '蛋白上限 (g)' },
+                { key: 'trainKcalMin', label: '训练日热量下限' },
+                { key: 'trainKcalMax', label: '训练日热量上限' },
+                { key: 'restKcal', label: '休息日热量目标' },
+                { key: 'currentWeek', label: '当前训练周 (1~6)' },
+              ] as const
+            ).map((f) => (
+              <div key={f.key} className="glass-subcard p-2.5">
+                <label className="block text-[11px] text-slate-300">{f.label}</label>
                 <input
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={handleImportFile}
-                  className="hidden"
+                  type="number"
+                  inputMode="decimal"
+                  value={profileDraft[f.key]}
+                  onChange={(e) =>
+                    setProfileDraft((prev) => ({ ...prev, [f.key]: e.target.value }))
+                  }
+                  className="tabular-nums mt-1 w-full bg-transparent text-base font-bold text-white focus:outline-none"
                 />
-              </label>
+              </div>
+            ))}
+          </div>
 
-              {importPreview && (
-                <div className="rounded-2xl border border-white/20 bg-black/35 p-3 text-xs">
-                  {importPreview.valid && importPreview.summary && importPreview.candidateState ? (
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1.5 font-bold text-emerald-300">
-                        <ShieldCheck className="h-4 w-4" />
-                        Schema v3 校验通过
-                        {importPreview.migratedFromV2 && '（已自动执行 v2→v3 无损迁移）'}
-                      </div>
-                      <div className="tabular-nums text-slate-200">
-                        训练记录：{importPreview.summary.workoutsCount} 条（Δ{' '}
-                        {importPreview.summary.workoutsDelta >= 0 ? '+' : ''}
-                        {importPreview.summary.workoutsDelta}）
-                        <br />
-                        饮食记录：{importPreview.summary.nutritionCount} 条（Δ{' '}
-                        {importPreview.summary.nutritionDelta >= 0 ? '+' : ''}
-                        {importPreview.summary.nutritionDelta}）
-                        <br />
-                        腰围指标：{importPreview.summary.metricsCount} 条
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onImportState(importPreview.candidateState!);
-                          setImportPreview(null);
-                          setShowDataDrawer(false);
-                        }}
-                        className="min-h-[44px] w-full rounded-xl bg-emerald-500 font-bold text-slate-950"
-                      >
-                        确认导入并覆盖本地数据
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="text-rose-300">
-                      校验失败：{importPreview.errors.join('；')}
-                    </div>
-                  )}
-                </div>
-              )}
+          <button
+            type="button"
+            onClick={handleSaveProfile}
+            className="cta-complete-set w-full text-sm font-bold text-white"
+          >
+            保存基线设置
+          </button>
+        </div>
+      </ModalPortal>
+
+      {/* Backup, Import/Diff, Schema Migration & Settings Drawer (Portal z-[999]) */}
+      <ModalPortal
+        open={showDataDrawer}
+        onClose={() => {
+          setShowDataDrawer(false);
+          setImportPreview(null);
+        }}
+        title="备份导出 · Schema v3 与设置"
+        subtitle="离线导出 JSON/CSV、v2→v3 迁移与系统偏好"
+      >
+        <div className="space-y-4">
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setShowDataDrawer(false);
+                openProfileModal();
+              }}
+              className="glass-subcard flex min-h-[46px] w-full items-center justify-between px-3.5 text-xs font-semibold text-white"
+            >
+              <span>修改体重 / 热量蛋白目标 / 当前训练周</span>
+              <Edit3 className="h-4 w-4 text-cyan-300" />
+            </button>
+
+            <div className="glass-subcard flex items-center justify-between p-3">
+              <div className="flex items-center gap-2 text-xs text-white">
+                {state.settings.theme === 'liquid_glass' ? (
+                  <Moon className="h-4 w-4 text-cyan-300" />
+                ) : (
+                  <Sun className="h-4 w-4 text-amber-400" />
+                )}
+                <span>视觉风格（默认高透液态玻璃）</span>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({
+                    theme:
+                      state.settings.theme === 'liquid_glass'
+                        ? 'light_high_contrast'
+                        : 'liquid_glass',
+                  })
+                }
+                className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                {state.settings.theme === 'liquid_glass' ? '液态玻璃' : '高对比浅色'}
+              </button>
+            </div>
+
+            <div className="glass-subcard flex items-center justify-between p-3 text-xs">
+              <span className="text-white">训练中屏幕常亮 (Wake Lock)</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({ wakeLockEnabled: !state.settings.wakeLockEnabled })
+                }
+                className={`rounded-full px-3 py-1 font-semibold ${
+                  state.settings.wakeLockEnabled
+                    ? 'bg-emerald-500/30 text-emerald-100'
+                    : 'bg-white/10 text-slate-300'
+                }`}
+              >
+                {state.settings.wakeLockEnabled ? '已开启' : '已关闭'}
+              </button>
             </div>
           </div>
+
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-slate-300">
+              离线数据导出（schemaVersion: 3 + SHA-256 校验）
+            </div>
+            <button
+              type="button"
+              onClick={handleExportJson}
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-cyan-400/50 bg-cyan-500/20 text-sm font-semibold text-white"
+            >
+              <Download className="h-4 w-4" />
+              导出全量 JSON 备份 (v3)
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handleExportCsv('workouts')}
+                className="glass-subcard flex min-h-[44px] items-center justify-center gap-1.5 text-xs font-semibold text-white"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-emerald-300" />
+                训练记录 CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExportCsv('nutrition')}
+                className="glass-subcard flex min-h-[44px] items-center justify-center gap-1.5 text-xs font-semibold text-white"
+              >
+                <FileSpreadsheet className="h-4 w-4 text-orange-300" />
+                饮食打卡 CSV
+              </button>
+            </div>
+            {lastExportHash && (
+              <div className="break-all rounded-xl bg-black/30 p-2 text-[10px] text-slate-300">
+                SHA-256: {lastExportHash}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2 border-t border-white/12 pt-4">
+            <div className="text-xs font-semibold text-slate-300">
+              导入备份 / v2 → v3 无损迁移
+            </div>
+            <label className="glass-subcard flex min-h-[48px] cursor-pointer items-center justify-center gap-2 text-sm font-semibold text-white">
+              <Upload className="h-4 w-4 text-cyan-300" />
+              <span>选择 JSON 备份文件（先校验并预览差异）</span>
+              <input
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+            </label>
+
+            {importPreview && (
+              <div className="rounded-2xl border border-white/20 bg-black/35 p-3 text-xs">
+                {importPreview.valid && importPreview.summary && importPreview.candidateState ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-1.5 font-bold text-emerald-300">
+                      <ShieldCheck className="h-4 w-4" />
+                      Schema v3 校验通过
+                      {importPreview.migratedFromV2 && '（已自动执行 v2→v3 无损迁移）'}
+                    </div>
+                    <div className="tabular-nums text-slate-200">
+                      训练记录：{importPreview.summary.workoutsCount} 条（Δ{' '}
+                      {importPreview.summary.workoutsDelta >= 0 ? '+' : ''}
+                      {importPreview.summary.workoutsDelta}）
+                      <br />
+                      饮食记录：{importPreview.summary.nutritionCount} 条（Δ{' '}
+                      {importPreview.summary.nutritionDelta >= 0 ? '+' : ''}
+                      {importPreview.summary.nutritionDelta}）
+                      <br />
+                      腰围指标：{importPreview.summary.metricsCount} 条
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onImportState(importPreview.candidateState!);
+                        setImportPreview(null);
+                        setShowDataDrawer(false);
+                      }}
+                      className="min-h-[44px] w-full rounded-xl bg-emerald-500 font-bold text-slate-950"
+                    >
+                      确认导入并覆盖本地数据
+                    </button>
+                  </div>
+                ) : (
+                  <div className="text-rose-300">
+                    校验失败：{importPreview.errors.join('；')}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      </ModalPortal>
+
+      {/* 1RM Strength Evaluator Modal */}
+      <OneRmCalculatorModal
+        open={showOneRmModal}
+        onClose={() => setShowOneRmModal(false)}
+        exercises={state.exercises}
+        bodyweightKg={state.userProfile.weightKg}
+      />
     </div>
   );
 };

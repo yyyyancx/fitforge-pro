@@ -1,10 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
+  Calculator,
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
+  ClipboardList,
   CupSoda,
   Dumbbell,
   Flame,
@@ -16,6 +20,8 @@ import {
 } from 'lucide-react';
 import { AnatomySvg } from '../components/AnatomySvg';
 import { GlowingRingSvg, PlateRackMiniSvg, SparklineCurveSvg } from '../components/ChartsSvg';
+import { ModalPortal } from '../components/ModalPortal';
+import { OneRmCalculatorModal } from '../components/OneRmCalculatorModal';
 import { SUBSTITUTION_CATALOG } from '../data/exercises';
 import {
   autoregulateNextSet,
@@ -31,6 +37,7 @@ import {
   type AppStateV3,
   type DayType,
   type ExerciseDef,
+  type PlanTemplateId,
   type ReadinessResult,
   type SetEntry,
 } from '../types/schema';
@@ -49,7 +56,43 @@ interface WorkoutViewProps {
   onOpenDiagnosis: () => void;
   onOpenNutrition: () => void;
   onResetRestTimer: (seconds: number | null) => void;
+  onSelectPlanTemplate: (template: PlanTemplateId) => void;
+  onSelectNextDayType: (dayType: DayType) => void;
 }
+
+export const PLAN_TEMPLATES: {
+  id: PlanTemplateId;
+  name: string;
+  desc: string;
+  days: DayType[];
+  compact?: boolean;
+}[] = [
+  {
+    id: '4on_1off_standard',
+    name: '练四休一 · 增肌增力标准版',
+    desc: 'Push / Pull / Legs / Upper（22动作全覆盖，30天6轮微周期）',
+    days: ['push', 'pull', 'legs', 'upper'],
+  },
+  {
+    id: '4on_1off_compact',
+    name: '练四休一 · 25分钟精简三动作版',
+    desc: '每次精选前 3 个核心复合主项，适合课业繁忙日快速完成',
+    days: ['push', 'pull', 'legs', 'upper'],
+    compact: true,
+  },
+  {
+    id: 'ppl_3day',
+    name: '推拉腿三分化 (PPL)',
+    desc: 'Push / Pull / Legs 循环，每次专注单一肌群链条',
+    days: ['push', 'pull', 'legs'],
+  },
+  {
+    id: 'upper_lower',
+    name: '上下肢分化 (Upper / Lower)',
+    desc: '上肢强化日 + 下肢腿日交替，高频率双渐进',
+    days: ['upper', 'legs'],
+  },
+];
 
 function formatTimer(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -71,13 +114,23 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
   onOpenDiagnosis,
   onOpenNutrition,
   onResetRestTimer,
+  onSelectPlanTemplate,
+  onSelectNextDayType,
 }) => {
+  const currentPlanId: PlanTemplateId = state.settings.planTemplate ?? '4on_1off_standard';
+  const currentPlan =
+    PLAN_TEMPLATES.find((p) => p.id === currentPlanId) ?? PLAN_TEMPLATES[0];
+
   const [selectedDay, setSelectedDay] = useState<DayType>(
     activeSession?.dayType ?? state.settings.nextDayType
   );
   const [showWarmup, setShowWarmup] = useState(false);
+  const [showPlanList, setShowPlanList] = useState(true);
+  const [showPlanModal, setShowPlanModal] = useState(false);
+  const [showOneRmModal, setShowOneRmModal] = useState(false);
   const [showSwapModal, setShowSwapModal] = useState(false);
   const [autoTip, setAutoTip] = useState<string | null>(null);
+  const [previewDayInModal, setPreviewDayInModal] = useState<DayType>(selectedDay);
 
   const exerciseMap = useMemo(
     () => new Map(state.exercises.map((e) => [e.id, e])),
@@ -87,23 +140,21 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
   // Today's nutrition snapshot for Protein Ring card
   const todayNutrition = state.nutritionLogs[state.nutritionLogs.length - 1];
   const todayProtein = todayNutrition?.proteinG ?? 108;
-  const proteinTarget = 145;
+  const proteinTarget = state.userProfile.proteinTargetG[1] ?? 145;
 
-  // Determine the currently featured exercise (either active session's current exercise or top exercise of selected day)
+  const dayExercises = useMemo(() => {
+    const list = state.exercises.filter((e) => e.dayType === selectedDay);
+    return currentPlan.compact ? list.slice(0, 3) : list;
+  }, [state.exercises, selectedDay, currentPlan.compact]);
+
   const activeIdx = activeSession?.activeExerciseIndex ?? 0;
   const currentExLog = activeSession?.exerciseLogs[activeIdx] ?? null;
-
-  const dayExercises = useMemo(
-    () => state.exercises.filter((e) => e.dayType === selectedDay),
-    [state.exercises, selectedDay]
-  );
 
   const featuredExercise: ExerciseDef =
     (currentExLog && exerciseMap.get(currentExLog.exerciseId)) ||
     dayExercises[0] ||
     state.exercises[0];
 
-  // Prescription for featured exercise
   const prescription = useMemo(
     () =>
       calcNextPrescription({
@@ -115,7 +166,6 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
     [featuredExercise, state.workouts, state.userProfile.weightKg, readiness.status]
   );
 
-  // Active sets list (live from activeSession or preview from prescription)
   const workingSets: SetEntry[] = useMemo(() => {
     if (currentExLog) return currentExLog.sets;
     return Array.from({ length: prescription.targetSets }, (_, i) => ({
@@ -136,7 +186,6 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
 
   const currentSet = workingSets[currentSetIdx] ?? workingSets[0];
 
-  // Plate calculator for current working weight
   const plateLoad = useMemo(() => {
     const w = featuredExercise.isBodyweightWeighted
       ? currentSet.addedLoadKg ?? prescription.nextAddedLoadKg ?? 10
@@ -155,7 +204,6 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
     [currentSet.weightKg, featuredExercise.stepKg]
   );
 
-  // Bench / Main Compound e1RM trend curve
   const e1rmTrend = useMemo(() => {
     const targetId = featuredExercise.isMainCompound
       ? featuredExercise.id
@@ -194,45 +242,85 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
         ? 'bg-amber-400'
         : 'bg-rose-400';
 
-  const handleAdjustCurrentSet = (field: 'weightKg' | 'reps' | 'rir', delta: number) => {
+  const updateCurrentSetExact = (patch: Partial<SetEntry>) => {
     if (!activeSession) {
-      onStartSession(selectedDay);
+      onStartSession(selectedDay, Boolean(currentPlan.compact));
       return;
     }
     const nextLogs = activeSession.exerciseLogs.map((log, eIdx) => {
       if (eIdx !== activeIdx) return log;
       const nextSets = log.sets.map((s, sIdx) => {
         if (sIdx !== currentSetIdx) return s;
-        if (field === 'weightKg') {
-          if (featuredExercise.isBodyweightWeighted) {
-            const nextAdded = Math.max(
-              0,
-              roundToStep((s.addedLoadKg ?? 0) + delta, featuredExercise.stepKg)
-            );
-            return {
-              ...s,
-              addedLoadKg: nextAdded,
-              weightKg: roundToStep(state.userProfile.weightKg + nextAdded, 0.5),
-            };
-          }
-          return {
-            ...s,
-            weightKg: Math.max(0, roundToStep(s.weightKg + delta, featuredExercise.stepKg)),
-          };
-        }
-        if (field === 'reps') {
-          return { ...s, reps: Math.max(1, s.reps + delta) };
-        }
-        return { ...s, rir: Math.max(0, Math.min(5, s.rir + delta)) };
+        return { ...s, ...patch };
       });
       return { ...log, sets: nextSets };
     });
     onUpdateSession({ ...activeSession, exerciseLogs: nextLogs });
   };
 
+  const handleAdjustCurrentSet = (field: 'weightKg' | 'reps' | 'rir', delta: number) => {
+    if (!activeSession) {
+      onStartSession(selectedDay, Boolean(currentPlan.compact));
+      return;
+    }
+    if (field === 'weightKg') {
+      if (featuredExercise.isBodyweightWeighted) {
+        const nextAdded = Math.max(
+          0,
+          roundToStep((currentSet.addedLoadKg ?? 0) + delta, featuredExercise.stepKg)
+        );
+        updateCurrentSetExact({
+          addedLoadKg: nextAdded,
+          weightKg: roundToStep(state.userProfile.weightKg + nextAdded, 0.5),
+        });
+      } else {
+        updateCurrentSetExact({
+          weightKg: Math.max(0, roundToStep(currentSet.weightKg + delta, featuredExercise.stepKg)),
+        });
+      }
+      return;
+    }
+    if (field === 'reps') {
+      updateCurrentSetExact({ reps: Math.max(1, currentSet.reps + delta) });
+      return;
+    }
+    updateCurrentSetExact({ rir: Math.max(0, Math.min(5, currentSet.rir + delta)) });
+  };
+
+  const handleAddOrRemoveSet = (delta: 1 | -1) => {
+    if (!activeSession) {
+      onStartSession(selectedDay, Boolean(currentPlan.compact));
+      return;
+    }
+    const nextLogs = activeSession.exerciseLogs.map((log, eIdx) => {
+      if (eIdx !== activeIdx) return log;
+      if (delta === 1) {
+        const last = log.sets[log.sets.length - 1] ?? currentSet;
+        return {
+          ...log,
+          sets: [
+            ...log.sets,
+            {
+              setNumber: log.sets.length + 1,
+              type: 'working' as const,
+              weightKg: last.weightKg,
+              addedLoadKg: last.addedLoadKg,
+              reps: last.reps,
+              rir: last.rir,
+              completed: false,
+            },
+          ],
+        };
+      }
+      if (log.sets.length <= 1) return log;
+      return { ...log, sets: log.sets.slice(0, -1) };
+    });
+    onUpdateSession({ ...activeSession, exerciseLogs: nextLogs });
+  };
+
   const handleCompleteCurrentSetClick = () => {
     if (!activeSession) {
-      onStartSession(selectedDay);
+      onStartSession(selectedDay, Boolean(currentPlan.compact));
       return;
     }
 
@@ -270,9 +358,7 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
         ...log,
         substitutedFromId: log.substitutedFromId ?? log.exerciseId,
         exerciseId: newExId,
-        sets: log.sets.map((s) =>
-          s.completed ? s : { ...s, weightKg: fallbackWeight }
-        ),
+        sets: log.sets.map((s) => (s.completed ? s : { ...s, weightKg: fallbackWeight })),
       };
     });
     onUpdateSession({ ...activeSession, exerciseLogs: nextLogs });
@@ -290,119 +376,123 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
     : 0;
 
   return (
-    <div className="space-y-4 pb-28">
-      {/* Top Header matching Screen 01 */}
-      <header className="flex items-start justify-between gap-2 pt-1">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-[26px] font-bold tracking-tight text-white">FitForge Pro</h1>
+    <div className="space-y-4 pb-36">
+      {/* Top Header */}
+      <header className="space-y-2 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h1 className="text-[24px] font-bold tracking-tight text-white">FitForge Pro</h1>
             <button
               type="button"
               onClick={onOpenDiagnosis}
-              className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold backdrop-blur-md transition active:scale-95 ${readinessPillStyle}`}
+              className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold backdrop-blur-md transition active:scale-95 ${readinessPillStyle}`}
             >
               <span className={`h-2 w-2 rounded-full ${readinessDotColor}`} />
               {readiness.labelZh}
             </button>
           </div>
-          <div className="mt-1.5 flex items-center gap-2 text-[13px] text-slate-300">
-            <Calendar className="h-3.5 w-3.5 text-cyan-300/80" />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-slate-300">
+          <div className="flex items-center gap-1.5">
+            <Calendar className="h-3.5 w-3.5 shrink-0 text-cyan-300/80" />
             <span>
               第{state.settings.currentWeek}周 · {DAY_TYPE_LABELS[activeSession?.dayType ?? selectedDay].full}
             </span>
-            {activeSession && (
-              <span className="tabular-nums rounded-full bg-white/10 px-2 py-0.5 text-[11px] text-cyan-200">
-                已完成 {allCompletedCount}/{totalPlannedCount} 组
-              </span>
-            )}
+          </div>
+
+          {/* Plan Selector & 1RM Evaluator Quick Pills */}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setPreviewDayInModal(selectedDay);
+                setShowPlanModal(true);
+              }}
+              className="glass-pill inline-flex min-h-[32px] items-center gap-1 px-3 text-[11px] font-semibold text-cyan-100 active:scale-95"
+            >
+              <ClipboardList className="h-3.5 w-3.5 text-cyan-300" />
+              训练计划
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowOneRmModal(true)}
+              className="glass-pill inline-flex min-h-[32px] items-center gap-1 px-3 text-[11px] font-semibold text-amber-100 active:scale-95"
+            >
+              <Calculator className="h-3.5 w-3.5 text-amber-300" />
+              1RM 评估
+            </button>
           </div>
         </div>
       </header>
 
-      {/* Day Type Switcher (when no session active yet) OR Active Exercise Pills */}
-      {!activeSession ? (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+      {/* Split Day Switcher (Always accessible when not mid-session) */}
+      {!activeSession && (
+        <div className="grid grid-cols-4 gap-1.5">
           {(['push', 'pull', 'legs', 'upper'] as DayType[]).map((dt) => {
             const active = selectedDay === dt;
+            const inPlan = currentPlan.days.includes(dt);
             return (
               <button
                 key={dt}
                 type="button"
-                onClick={() => setSelectedDay(dt)}
-                className={`min-h-[40px] shrink-0 rounded-full px-4 text-xs font-semibold transition ${
+                onClick={() => {
+                  setSelectedDay(dt);
+                  onSelectNextDayType(dt);
+                }}
+                className={`min-h-[38px] rounded-full px-2 text-xs font-semibold transition ${
                   active
                     ? 'glass-nav-active text-white'
-                    : 'glass-pill text-slate-300 hover:text-white'
+                    : inPlan
+                      ? 'glass-pill text-slate-200'
+                      : 'rounded-full border border-white/10 bg-white/5 text-slate-400'
                 }`}
               >
-                {DAY_TYPE_LABELS[dt].full}
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-          {activeSession.exerciseLogs.map((log, idx) => {
-            const ex = exerciseMap.get(log.exerciseId);
-            const name = ex?.nameZh ?? SUBSTITUTION_CATALOG[log.exerciseId]?.nameZh ?? log.exerciseId;
-            const done = log.sets.every((s) => s.completed);
-            const isCurrent = idx === activeIdx;
-            return (
-              <button
-                key={`${log.exerciseId}_${idx}`}
-                type="button"
-                onClick={() => onUpdateSession({ ...activeSession, activeExerciseIndex: idx })}
-                className={`flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition ${
-                  isCurrent
-                    ? 'glass-nav-active text-white'
-                    : done
-                      ? 'border border-emerald-400/35 bg-emerald-500/15 text-emerald-200'
-                      : 'glass-pill text-slate-300'
-                }`}
-              >
-                {done && <Check className="h-3.5 w-3.5 text-emerald-400" />}
-                <span>{name}</span>
+                {DAY_TYPE_LABELS[dt].short}日
               </button>
             );
           })}
         </div>
       )}
 
-      {/* Main Exercise Hero Floating Glass Card (Screen 01 centerpiece) */}
-      <section className="glass-card p-5">
-        <div className="flex items-start justify-between gap-2">
+      {/* Main Exercise Hero Floating Glass Card */}
+      <section className="glass-card overflow-hidden p-4">
+        <div className="flex items-start justify-between gap-2.5">
           <div className="min-w-0 flex-1">
             <button
               type="button"
               onClick={() => onOpenExerciseDetail(featuredExercise.id)}
-              className="group inline-flex items-center gap-1 text-left"
+              className="group inline-flex max-w-full items-center gap-1 text-left"
             >
-              <h2 className="text-[24px] font-bold leading-tight text-white group-hover:text-cyan-200">
+              <h2 className="truncate text-[21px] font-bold leading-tight text-white group-hover:text-cyan-200">
                 {featuredExercise.nameZh}
               </h2>
-              <ChevronRight className="h-5 w-5 text-slate-300/80 transition group-hover:translate-x-0.5" />
+              <ChevronRight className="h-5 w-5 shrink-0 text-slate-300/80" />
             </button>
-            <p className="tabular-nums mt-1.5 text-[14px] text-slate-200/90">
-              {workingSets.length}组 × {prescription.targetReps}次 · RIR {currentSet.rir}
-              <span className="ml-2 text-xs text-slate-300/75">节奏 {featuredExercise.tempo}</span>
+
+            <p className="tabular-nums mt-1 text-[13px] text-slate-200/90">
+              {workingSets.length}组 × {currentSet.reps}次 · RIR {currentSet.rir}
+              <span className="ml-1.5 text-[11px] text-slate-300/75">
+                节奏 {featuredExercise.tempo}
+              </span>
             </p>
 
             {/* Plate loading calculator row */}
-            <div className="mt-3.5 flex items-center gap-1.5 text-[13px] text-slate-100">
-              <Dumbbell className="h-4 w-4 shrink-0 text-cyan-300" />
+            <div className="mt-2.5 flex items-start gap-1.5 text-[12px] text-slate-100">
+              <Dumbbell className="mt-0.5 h-3.5 w-3.5 shrink-0 text-cyan-300" />
               {featuredExercise.isBodyweightWeighted ? (
-                <span className="tabular-nums">
+                <span className="tabular-nums leading-snug">
                   自重 {state.userProfile.weightKg}kg + 负重{' '}
                   <strong className="text-cyan-200">{currentSet.addedLoadKg ?? 0}kg</strong>
                 </span>
               ) : plateLoad.plates.length > 0 ? (
-                <span className="tabular-nums">
+                <span className="tabular-nums leading-snug">
                   每边挂片：
                   <strong className="text-white">
                     {plateLoad.plates.map((p) => `${p}kg`).join(' + ')}
                   </strong>
                   {plateLoad.remainderKg > 0 && (
-                    <span className="ml-1 text-xs text-amber-300">
+                    <span className="ml-1 text-[11px] text-amber-300">
                       (差 {plateLoad.remainderKg}kg)
                     </span>
                   )}
@@ -414,17 +504,16 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
               )}
             </div>
 
-            {/* Current set target status */}
-            <div className="tabular-nums mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-slate-200/85">
+            <div className="tabular-nums mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-slate-200/85">
               <span>当前第 {currentSetIdx + 1} 组</span>
               <span className="text-white/30">|</span>
-              <span>目标：完成 {prescription.targetReps} 次</span>
+              <span>目标：{prescription.targetReps} 次</span>
             </div>
           </div>
 
-          {/* Right visual cluster: Glowing Torso Anatomy + 3D Plates Stack (matching Screen 01) */}
-          <div className="relative flex w-[112px] shrink-0 flex-col items-end">
-            <div className="h-[88px] w-[88px]">
+          {/* Right visual cluster: Realistic Torso Anatomy + Plates Stack */}
+          <div className="flex w-[92px] shrink-0 flex-col items-center">
+            <div className="h-[84px] w-[84px]">
               <AnatomySvg
                 primaryMuscles={featuredExercise.primaryMuscles}
                 secondaryMuscles={featuredExercise.secondaryMuscles}
@@ -432,7 +521,7 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
                 showLegend={false}
               />
             </div>
-            <div className="-mt-4">
+            <div className="-mt-3 scale-90">
               <PlateRackMiniSvg />
             </div>
           </div>
@@ -440,8 +529,10 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
 
         {/* Prescription reason + Warmup & Joint Swap quick links */}
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/12 pt-3">
-          <span className="text-[11px] text-cyan-200/90">{prescription.reasonZh}</span>
-          <div className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 text-[11px] leading-snug text-cyan-200/90">
+            {prescription.reasonZh}
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setShowWarmup((v) => !v)}
@@ -460,16 +551,15 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
           </div>
         </div>
 
-        {/* Expandable Warmup Ramp */}
         {showWarmup && (
           <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl border border-white/15 bg-black/25 p-2.5">
             {warmupRamp.map((ws, i) => (
               <div
                 key={i}
-                className="tabular-nums flex items-center justify-between rounded-xl bg-white/8 px-2.5 py-1.5 text-xs"
+                className="tabular-nums flex items-center justify-between rounded-xl bg-white/8 px-2.5 py-1.5 text-[11px]"
               >
-                <span className="text-slate-300">{ws.label}</span>
-                <span className="font-semibold text-cyan-200">
+                <span className="truncate text-slate-300">{ws.label}</span>
+                <span className="shrink-0 font-semibold text-cyan-200">
                   {ws.weightKg}kg×{ws.reps}
                 </span>
               </div>
@@ -478,137 +568,153 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
         )}
       </section>
 
-      {/* Dual Metric Cards (Protein Ring + Bench e1RM Curve) matching Screen 01 */}
-      <section className="grid grid-cols-2 gap-3.5">
-        {/* Today Protein Card */}
-        <button
-          type="button"
-          onClick={onOpenNutrition}
-          className="glass-card flex flex-col items-center p-4 text-left transition active:scale-[0.98]"
-        >
-          <div className="flex w-full items-center justify-between">
-            <span className="text-[14px] font-semibold text-white">今日蛋白质</span>
-            <CupSoda className="h-4 w-4 text-slate-300/80" />
-          </div>
-          <div className="mt-2.5">
-            <GlowingRingSvg
-              value={todayProtein}
-              max={proteinTarget}
-              size={108}
-              strokeWidth={9}
-              variant="protein"
-              centerTop={`${todayProtein}`}
-              centerBottom={`/ ${proteinTarget}g`}
-            />
-          </div>
-        </button>
-
-        {/* Compound e1RM Card */}
-        <div className="glass-card flex flex-col justify-between p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-[14px] font-semibold text-white">
-              {featuredExercise.id === 'barbell_back_squat'
-                ? '深蹲 e1RM'
-                : featuredExercise.id === 'weighted_pullup'
-                  ? '引体 e1RM'
-                  : '卧推 e1RM'}
-            </span>
-            <TrendingUp className="h-4 w-4 text-emerald-300" />
-          </div>
-          <div className="my-1">
-            <SparklineCurveSvg values={e1rmTrend} colorStart="#818cf8" colorEnd="#2dd4bf" height={64} />
-          </div>
-          <div className="tabular-nums flex items-baseline gap-1">
-            <span className="text-[24px] font-bold leading-none text-white">{latestE1rm}</span>
-            <span className="text-xs text-slate-300">kg</span>
-            <span className="ml-0.5 text-sm font-bold text-emerald-400">
-              {e1rmDelta >= 0 ? '↑' : '↓'}
-            </span>
+      {/* Responsive 2-Row Set Editor (ZERO OVERFLOW on 320px-430px phones, supports direct typing + stepper) */}
+      <section className="glass-card space-y-2.5 p-3.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-slate-200">
+            第 {currentSetIdx + 1} 组参数调节（可直接点击数字输入）
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => handleAddOrRemoveSet(-1)}
+              className="rounded-full border border-white/15 bg-white/8 px-2 py-0.5 text-[11px] text-slate-300"
+            >
+              -1组
+            </button>
+            <button
+              type="button"
+              onClick={() => handleAddOrRemoveSet(1)}
+              className="rounded-full border border-cyan-300/35 bg-cyan-500/15 px-2 py-0.5 text-[11px] font-semibold text-cyan-200"
+            >
+              +1组
+            </button>
           </div>
         </div>
-      </section>
 
-      {/* Realtime Weight / Reps / RIR Fine-Tune Row (touch targets >= 48px) */}
-      {activeSession && (
-        <section className="glass-subcard flex items-center justify-between gap-2 px-3 py-2">
-          <div className="flex items-center gap-1">
+        {/* Row 1: Weight & Reps in clean 2-column grid */}
+        <div className="grid grid-cols-2 gap-2.5">
+          {/* Weight box */}
+          <div className="glass-subcard flex items-center justify-between gap-1 px-2 py-1.5">
             <button
               type="button"
               aria-label="减少重量"
               onClick={() => handleAdjustCurrentSet('weightKg', -featuredExercise.stepKg)}
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white active:scale-95"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/12 text-white active:scale-95"
             >
               <Minus className="h-4 w-4" />
             </button>
-            <div className="tabular-nums min-w-[66px] text-center">
-              <div className="text-sm font-bold text-white">
-                {featuredExercise.isBodyweightWeighted
-                  ? `+${currentSet.addedLoadKg ?? 0}kg`
-                  : `${currentSet.weightKg}kg`}
+            <div className="min-w-0 flex-1 text-center">
+              <input
+                type="number"
+                inputMode="decimal"
+                step={featuredExercise.stepKg}
+                aria-label="配重公斤"
+                value={
+                  featuredExercise.isBodyweightWeighted
+                    ? currentSet.addedLoadKg ?? 0
+                    : currentSet.weightKg
+                }
+                onChange={(e) => {
+                  const val = Math.max(0, parseFloat(e.target.value) || 0);
+                  if (featuredExercise.isBodyweightWeighted) {
+                    updateCurrentSetExact({
+                      addedLoadKg: val,
+                      weightKg: roundToStep(state.userProfile.weightKg + val, 0.5),
+                    });
+                  } else {
+                    updateCurrentSetExact({ weightKg: val });
+                  }
+                }}
+                className="tabular-nums w-full bg-transparent text-center text-base font-bold text-white focus:outline-none"
+              />
+              <div className="text-[10px] text-slate-300">
+                {featuredExercise.isBodyweightWeighted ? '附加负重(kg)' : '配重(kg)'}
               </div>
-              <div className="text-[10px] text-slate-300">配重</div>
             </div>
             <button
               type="button"
               aria-label="增加重量"
               onClick={() => handleAdjustCurrentSet('weightKg', featuredExercise.stepKg)}
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white active:scale-95"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/12 text-white active:scale-95"
             >
               <Plus className="h-4 w-4" />
             </button>
           </div>
 
-          <div className="h-7 w-[1px] bg-white/15" />
-
-          <div className="flex items-center gap-1">
+          {/* Reps box */}
+          <div className="glass-subcard flex items-center justify-between gap-1 px-2 py-1.5">
             <button
               type="button"
               aria-label="减少次数"
               onClick={() => handleAdjustCurrentSet('reps', -1)}
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white active:scale-95"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/12 text-white active:scale-95"
             >
               <Minus className="h-4 w-4" />
             </button>
-            <div className="tabular-nums min-w-[44px] text-center">
-              <div className="text-sm font-bold text-white">{currentSet.reps}次</div>
-              <div className="text-[10px] text-slate-300">RIR {currentSet.rir}</div>
+            <div className="min-w-0 flex-1 text-center">
+              <input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={50}
+                aria-label="完成次数"
+                value={currentSet.reps}
+                onChange={(e) => {
+                  const val = Math.max(1, parseInt(e.target.value, 10) || 1);
+                  updateCurrentSetExact({ reps: val });
+                }}
+                className="tabular-nums w-full bg-transparent text-center text-base font-bold text-white focus:outline-none"
+              />
+              <div className="text-[10px] text-slate-300">次数 (Reps)</div>
             </div>
             <button
               type="button"
               aria-label="增加次数"
               onClick={() => handleAdjustCurrentSet('reps', 1)}
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white active:scale-95"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/12 text-white active:scale-95"
             >
               <Plus className="h-4 w-4" />
             </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => handleAdjustCurrentSet('rir', currentSet.rir >= 4 ? -4 : 1)}
-            className="tabular-nums min-h-[48px] rounded-full border border-white/20 bg-white/10 px-3 text-xs font-semibold text-cyan-200"
-          >
-            RIR {currentSet.rir}
-          </button>
-        </section>
-      )}
-
-      {/* Autoregulation Banner */}
-      {autoTip && (
-        <div className="flex items-start gap-2 rounded-2xl border border-amber-400/45 bg-amber-500/20 px-3.5 py-2.5 text-xs text-amber-100 backdrop-blur-md">
-          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
-          <span>{autoTip}</span>
         </div>
-      )}
 
-      {/* Set Pills + Primary "完成本组" Glowing Gradient CTA Bar (matching Screen 01) */}
-      <section className="glass-card p-3">
-        <div className="flex items-center gap-2">
-          <div className="flex flex-1 items-center gap-2 overflow-x-auto no-scrollbar">
+        {/* Row 2: RIR Selector Pills */}
+        <div className="flex items-center gap-1.5">
+          <span className="shrink-0 text-[11px] font-medium text-slate-300">RIR:</span>
+          <div className="grid flex-1 grid-cols-5 gap-1.5">
+            {[0, 1, 2, 3, 4].map((v) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => updateCurrentSetExact({ rir: v })}
+                className={`tabular-nums min-h-[34px] rounded-xl border text-xs font-bold transition ${
+                  currentSet.rir === v
+                    ? 'border-cyan-300 bg-cyan-500/30 text-white'
+                    : 'border-white/15 bg-white/8 text-slate-300'
+                }`}
+              >
+                {v}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Autoregulation Banner */}
+        {autoTip && (
+          <div className="flex items-start gap-2 rounded-2xl border border-amber-400/45 bg-amber-500/20 px-3 py-2 text-xs text-amber-100">
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+            <span>{autoTip}</span>
+          </div>
+        )}
+
+        {/* Set Pills + Primary "完成本组" Glowing Gradient CTA */}
+        <div className="flex items-center gap-2 pt-0.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar">
             {workingSets.map((s, idx) => (
               <div
                 key={s.setNumber}
-                className={`tabular-nums flex min-h-[48px] shrink-0 items-center gap-1 rounded-full border px-3.5 text-xs font-semibold ${
+                className={`tabular-nums flex min-h-[44px] shrink-0 items-center gap-1 rounded-full border px-3 text-xs font-semibold ${
                   s.completed
                     ? 'border-emerald-400/40 bg-white/12 text-white'
                     : idx === currentSetIdx
@@ -630,25 +736,22 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
           <button
             type="button"
             onClick={handleCompleteCurrentSetClick}
-            className="cta-complete-set flex shrink-0 items-center justify-center gap-1.5 px-5 text-[15px] font-bold text-white transition"
+            className="cta-complete-set flex shrink-0 items-center justify-center gap-1.5 px-5 text-[14px] font-bold text-white transition"
           >
             <CheckCircle2 className="h-5 w-5" />
             <span>{activeSession ? '完成本组' : '开始训练'}</span>
           </button>
         </div>
 
-        {/* Finish Workout button once at least 1 set is logged */}
         {activeSession && allCompletedCount > 0 && (
-          <div className="mt-2.5 flex items-center justify-between border-t border-white/12 pt-2.5">
-            <span className="text-xs text-slate-300">
-              {allCompletedCount >= totalPlannedCount
-                ? '全部计划组已完成，可立即结算并写入历史 PR！'
-                : '每组已实时双层保存（localStorage + IndexedDB），随时可结算。'}
+          <div className="flex items-center justify-between gap-2 border-t border-white/12 pt-2.5">
+            <span className="text-[11px] text-slate-300">
+              已完成 {allCompletedCount}/{totalPlannedCount} 组 · 实时双层防崩溃已保存
             </span>
             <button
               type="button"
               onClick={onFinishSession}
-              className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/25 px-3.5 text-xs font-semibold text-emerald-100"
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/25 px-3.5 text-xs font-semibold text-emerald-100"
             >
               <Flame className="h-3.5 w-3.5" />
               结算本次
@@ -657,10 +760,10 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
         )}
       </section>
 
-      {/* Background-Safe Rest Countdown Pill (matching Screen 01 floating pill above nav) */}
+      {/* Background-Safe Rest Countdown Pill */}
       <div className="flex justify-center">
         <div
-          className={`glass-pill tabular-nums inline-flex min-h-[44px] items-center gap-2.5 px-5 py-2 text-sm font-medium ${
+          className={`glass-pill tabular-nums inline-flex min-h-[42px] items-center gap-2 px-4 py-1.5 text-sm font-medium ${
             restJustFinished
               ? 'border-emerald-400/70 bg-emerald-500/30 text-emerald-100'
               : 'text-slate-100'
@@ -669,14 +772,14 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
           <Timer className="h-4 w-4 text-cyan-300" />
           {restRemainingSec > 0 ? (
             <>
-              <span>休息倒计时</span>
-              <strong className="text-[16px] font-bold text-white">
+              <span className="text-xs">休息倒计时</span>
+              <strong className="text-[15px] font-bold text-white">
                 {formatTimer(restRemainingSec)}
               </strong>
               <button
                 type="button"
                 onClick={() => onResetRestTimer(restRemainingSec + 30)}
-                className="ml-1 rounded-full bg-white/15 px-2 py-0.5 text-[11px] text-cyan-200"
+                className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] text-cyan-200"
               >
                 +30s
               </button>
@@ -689,12 +792,12 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
               </button>
             </>
           ) : restJustFinished ? (
-            <span className="font-semibold text-emerald-200">休息结束 · 开始下一组！</span>
+            <span className="text-xs font-semibold text-emerald-200">休息结束 · 开始下一组！</span>
           ) : (
             <button
               type="button"
               onClick={() => onResetRestTimer(featuredExercise.restSeconds)}
-              className="flex items-center gap-2"
+              className="flex items-center gap-2 text-xs"
             >
               <span>休息计时器</span>
               <strong className="text-white">{formatTimer(featuredExercise.restSeconds)}</strong>
@@ -703,50 +806,300 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
         </div>
       </div>
 
-      {/* Joint-Friendly Substitution Modal */}
-      {showSwapModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="glass-card w-full max-w-[440px] p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">切换关节友好平替</h3>
-              <button
-                type="button"
-                onClick={() => setShowSwapModal(false)}
-                className="min-h-[40px] min-w-[40px] rounded-full bg-white/10 text-sm text-slate-200"
+      {/* Today's Full Workout Plan Overview Card (SOLVES: 无法查看今日完整训练计划) */}
+      <section className="glass-card p-4">
+        <button
+          type="button"
+          onClick={() => setShowPlanList((v) => !v)}
+          className="flex w-full items-center justify-between text-left"
+        >
+          <div>
+            <h3 className="text-[15px] font-bold text-white">
+              今日完整训练计划（{(activeSession ? activeSession.exerciseLogs : dayExercises).length} 个动作）
+            </h3>
+            <p className="mt-0.5 text-[11px] text-slate-300">{currentPlan.name}</p>
+          </div>
+          {showPlanList ? (
+            <ChevronUp className="h-5 w-5 text-slate-300" />
+          ) : (
+            <ChevronDown className="h-5 w-5 text-slate-300" />
+          )}
+        </button>
+
+        {showPlanList && (
+          <div className="mt-3 space-y-2">
+            {(activeSession
+              ? activeSession.exerciseLogs.map((log, idx) => ({
+                  id: log.exerciseId,
+                  nameZh:
+                    exerciseMap.get(log.exerciseId)?.nameZh ??
+                    SUBSTITUTION_CATALOG[log.exerciseId]?.nameZh ??
+                    log.exerciseId,
+                  setsDone: log.sets.filter((s) => s.completed).length,
+                  setsTotal: log.sets.length,
+                  weightKg: log.sets[0]?.weightKg ?? 0,
+                  reps: log.sets[0]?.reps ?? 8,
+                  isCurrent: idx === activeIdx,
+                  idx,
+                }))
+              : dayExercises.map((ex, idx) => ({
+                  id: ex.id,
+                  nameZh: ex.nameZh,
+                  setsDone: 0,
+                  setsTotal: ex.baseSets,
+                  weightKg: ex.defaultWeightKg,
+                  reps: ex.repMin,
+                  isCurrent: ex.id === featuredExercise.id,
+                  idx,
+                }))
+            ).map((item) => (
+              <div
+                key={`${item.id}_${item.idx}`}
+                className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 transition ${
+                  item.isCurrent
+                    ? 'border-cyan-300/60 bg-cyan-500/15'
+                    : 'border-white/14 bg-white/6'
+                }`}
               >
-                ✕
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeSession) {
+                      onUpdateSession({ ...activeSession, activeExerciseIndex: item.idx });
+                    } else {
+                      onOpenExerciseDetail(item.id);
+                    }
+                  }}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="tabular-nums flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/12 text-[11px] font-bold text-cyan-200">
+                      {item.idx + 1}
+                    </span>
+                    <span className="truncate text-sm font-semibold text-white">
+                      {item.nameZh}
+                    </span>
+                  </div>
+                  <div className="tabular-nums mt-0.5 pl-7 text-[11px] text-slate-300">
+                    {item.setsDone}/{item.setsTotal} 组 · {item.weightKg}kg × {item.reps}次
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenExerciseDetail(item.id)}
+                  className="shrink-0 rounded-full bg-white/10 px-2.5 py-1 text-[11px] text-cyan-200"
+                >
+                  教学
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Dual Metric Cards (Protein Ring + Compound e1RM Curve) */}
+      <section className="grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={onOpenNutrition}
+          className="glass-card flex flex-col items-center p-3.5 text-left transition active:scale-[0.98]"
+        >
+          <div className="flex w-full items-center justify-between">
+            <span className="text-[13px] font-semibold text-white">今日蛋白质</span>
+            <CupSoda className="h-4 w-4 text-slate-300/80" />
+          </div>
+          <div className="mt-2">
+            <GlowingRingSvg
+              value={todayProtein}
+              max={proteinTarget}
+              size={98}
+              strokeWidth={8}
+              variant="protein"
+              centerTop={`${todayProtein}`}
+              centerBottom={`/ ${proteinTarget}g`}
+            />
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShowOneRmModal(true)}
+          className="glass-card flex flex-col justify-between p-3.5 text-left transition active:scale-[0.98]"
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[13px] font-semibold text-white">
+              {featuredExercise.id === 'barbell_back_squat'
+                ? '深蹲 e1RM'
+                : featuredExercise.id === 'weighted_pullup'
+                  ? '引体 e1RM'
+                  : '卧推 e1RM'}
+            </span>
+            <TrendingUp className="h-4 w-4 text-emerald-300" />
+          </div>
+          <div className="my-1">
+            <SparklineCurveSvg
+              values={e1rmTrend}
+              colorStart="#818cf8"
+              colorEnd="#2dd4bf"
+              height={58}
+            />
+          </div>
+          <div className="tabular-nums flex items-baseline justify-between">
+            <div className="flex items-baseline gap-1">
+              <span className="text-[22px] font-bold leading-none text-white">{latestE1rm}</span>
+              <span className="text-xs text-slate-300">kg</span>
+              <span className="text-xs font-bold text-emerald-400">
+                {e1rmDelta >= 0 ? '↑' : '↓'}
+              </span>
             </div>
-            <p className="mt-1 text-xs text-slate-300">
-              替代动作的历史记录将严格隔离存储，绝不污染「{featuredExercise.nameZh}」原有渐进处方。
-            </p>
-            <div className="mt-4 space-y-2.5">
-              {featuredExercise.substitutions.map((subId) => {
-                const fullEx = exerciseMap.get(subId);
-                const meta = SUBSTITUTION_CATALOG[subId];
-                const title = fullEx?.nameZh ?? meta?.nameZh ?? subId;
-                const tip =
-                  meta?.tipZh ??
-                  (fullEx ? `受压关节：${fullEx.stressJoints.join(' / ')}` : '同目标肌群平替动作');
-                return (
-                  <button
-                    key={subId}
-                    type="button"
-                    onClick={() => handleSwapExercise(subId)}
-                    className="glass-subcard flex w-full items-center justify-between p-3.5 text-left transition hover:border-cyan-300/50 active:scale-[0.98]"
-                  >
-                    <div>
-                      <div className="text-sm font-semibold text-white">{title}</div>
-                      <div className="mt-0.5 text-xs text-slate-300">{tip}</div>
-                    </div>
-                    <ChevronRight className="h-4 w-4 text-cyan-300" />
-                  </button>
-                );
-              })}
+            <span className="text-[10px] text-cyan-200">测1RM &gt;</span>
+          </div>
+        </button>
+      </section>
+
+      {/* Plan Selector & Full Plan Preview Modal (Portal z-[999]) */}
+      <ModalPortal
+        open={showPlanModal}
+        onClose={() => setShowPlanModal(false)}
+        title="选择与查看训练计划"
+        subtitle="切换分化模板并预览每日动作明细"
+      >
+        <div className="space-y-4">
+          <div className="space-y-2">
+            {PLAN_TEMPLATES.map((tpl) => {
+              const active = tpl.id === currentPlanId;
+              return (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectPlanTemplate(tpl.id);
+                    if (!tpl.days.includes(selectedDay)) {
+                      setSelectedDay(tpl.days[0]);
+                      setPreviewDayInModal(tpl.days[0]);
+                      onSelectNextDayType(tpl.days[0]);
+                    }
+                  }}
+                  className={`w-full rounded-2xl border p-3.5 text-left transition ${
+                    active
+                      ? 'border-cyan-300/70 bg-cyan-500/20'
+                      : 'border-white/15 bg-white/8 hover:border-white/30'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-white">{tpl.name}</span>
+                    {active && (
+                      <span className="rounded-full bg-cyan-400 px-2 py-0.5 text-[10px] font-bold text-slate-950">
+                        当前使用
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-300">{tpl.desc}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="border-t border-white/14 pt-3">
+            <div className="mb-2 text-xs font-semibold text-slate-200">查看各分化日动作安排</div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {(['push', 'pull', 'legs', 'upper'] as DayType[]).map((dt) => (
+                <button
+                  key={dt}
+                  type="button"
+                  onClick={() => setPreviewDayInModal(dt)}
+                  className={`min-h-[36px] rounded-xl text-xs font-semibold ${
+                    previewDayInModal === dt
+                      ? 'bg-cyan-500/30 text-white border border-cyan-300/60'
+                      : 'bg-white/8 text-slate-300 border border-white/12'
+                  }`}
+                >
+                  {DAY_TYPE_LABELS[dt].short}日
+                </button>
+              ))}
             </div>
+
+            <div className="mt-2.5 space-y-1.5">
+              {(currentPlan.compact
+                ? state.exercises.filter((e) => e.dayType === previewDayInModal).slice(0, 3)
+                : state.exercises.filter((e) => e.dayType === previewDayInModal)
+              ).map((ex, i) => (
+                <div
+                  key={ex.id}
+                  className="glass-subcard flex items-center justify-between px-3 py-2 text-xs"
+                >
+                  <span className="font-medium text-white">
+                    {i + 1}. {ex.nameZh}
+                  </span>
+                  <span className="tabular-nums text-cyan-200">
+                    {ex.baseSets}组 × {ex.repMin}-{ex.repMax}次
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedDay(previewDayInModal);
+                onSelectNextDayType(previewDayInModal);
+                onStartSession(previewDayInModal, Boolean(currentPlan.compact));
+                setShowPlanModal(false);
+              }}
+              className="cta-complete-set mt-4 w-full text-sm font-bold text-white"
+            >
+              立即开始「{DAY_TYPE_LABELS[previewDayInModal].full}」训练
+            </button>
           </div>
         </div>
-      )}
+      </ModalPortal>
+
+      {/* Joint-Friendly Substitution Modal (Portal z-[999]) */}
+      <ModalPortal
+        open={showSwapModal}
+        onClose={() => setShowSwapModal(false)}
+        title="切换关节友好平替"
+        subtitle={`替代动作历史独立存储，不污染「${featuredExercise.nameZh}」渐进处方`}
+      >
+        <div className="space-y-2.5">
+          {featuredExercise.substitutions.map((subId) => {
+            const fullEx = exerciseMap.get(subId);
+            const meta = SUBSTITUTION_CATALOG[subId];
+            const title = fullEx?.nameZh ?? meta?.nameZh ?? subId;
+            const tip =
+              meta?.tipZh ??
+              (fullEx ? `受压关节：${fullEx.stressJoints.join(' / ')}` : '同目标肌群平替动作');
+            return (
+              <button
+                key={subId}
+                type="button"
+                onClick={() => handleSwapExercise(subId)}
+                className="glass-subcard flex w-full items-center justify-between p-3.5 text-left transition hover:border-cyan-300/50 active:scale-[0.98]"
+              >
+                <div className="min-w-0 pr-2">
+                  <div className="text-sm font-semibold text-white">{title}</div>
+                  <div className="mt-0.5 text-xs text-slate-300">{tip}</div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-cyan-300" />
+              </button>
+            );
+          })}
+        </div>
+      </ModalPortal>
+
+      {/* 1RM Strength Evaluator Modal (Portal z-[999]) */}
+      <OneRmCalculatorModal
+        open={showOneRmModal}
+        onClose={() => setShowOneRmModal(false)}
+        exercises={state.exercises}
+        initialExerciseId={featuredExercise.id}
+        initialWeightKg={currentSet.weightKg}
+        initialReps={currentSet.reps}
+        bodyweightKg={state.userProfile.weightKg}
+        onApplyWorkingWeight={(load, reps) => {
+          updateCurrentSetExact({ weightKg: load, reps });
+        }}
+      />
     </div>
   );
 };

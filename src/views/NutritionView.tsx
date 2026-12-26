@@ -2,17 +2,23 @@ import React, { useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Circle,
+  Edit3,
   Footprints,
   Moon,
+  Plus,
   ShieldAlert,
   ShoppingBasket,
   Soup,
+  Trash2,
 } from 'lucide-react';
 import { GlowingRingSvg } from '../components/ChartsSvg';
+import { ModalPortal } from '../components/ModalPortal';
 import { DORM_FIXED_MEALS, XIAOXIANG_7DAY_MENU } from '../data/nutrition';
-import type { AppStateV3, NutritionDayLog } from '../types/schema';
+import type { AppStateV3, CustomFoodItem, NutritionDayLog } from '../types/schema';
 
 interface NutritionViewProps {
   state: AppStateV3;
@@ -24,10 +30,15 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
   onUpdateTodayNutrition,
 }) => {
   const [selectedMenuDay, setSelectedMenuDay] = useState<number>(
-    ((new Date().getDay() + 6) % 7) + 1 // 1..7
+    ((new Date().getDay() + 6) % 7) + 1
   );
   const [showShoppingModal, setShowShoppingModal] = useState(false);
-  const [expandedMealIdx, setExpandedMealIdx] = useState<number | null>(null);
+  const [showEditStatsModal, setShowEditStatsModal] = useState(false);
+  const [expandedMealIdx, setExpandedMealIdx] = useState<number | null>(0);
+  const [addingMealIdx, setAddingMealIdx] = useState<number | null>(null);
+  const [newFoodName, setNewFoodName] = useState('');
+  const [newFoodProtein, setNewFoodProtein] = useState('15');
+  const [newFoodKcal, setNewFoodKcal] = useState('150');
 
   const todayLog: NutritionDayLog = useMemo(() => {
     const latest = state.nutritionLogs[state.nutritionLogs.length - 1];
@@ -49,11 +60,39 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
       d3Taken: true,
       bComplexTaken: true,
       mealsChecked: [true, true, true, false],
+      foodItemsChecked: {},
+      customFoodLogs: [],
       shoppingChecked: {},
       steps: 8640,
       sleepHours: 7.8,
     };
   }, [state.nutritionLogs]);
+
+  // Edit stats form state synced when opening modal
+  const [editDraft, setEditDraft] = useState({
+    proteinG: String(todayLog.proteinG),
+    caloriesKcal: String(todayLog.caloriesKcal),
+    carbsG: String(todayLog.carbsG ?? 245),
+    fatG: String(todayLog.fatG ?? 62),
+    waterL: String(todayLog.waterL ?? 2.6),
+    leafyGreensG: String(todayLog.leafyGreensG),
+    steps: String(todayLog.steps),
+    sleepHours: String(todayLog.sleepHours),
+  });
+
+  const openEditStats = () => {
+    setEditDraft({
+      proteinG: String(todayLog.proteinG),
+      caloriesKcal: String(todayLog.caloriesKcal),
+      carbsG: String(todayLog.carbsG ?? (todayLog.isTrainingDay ? 245 : 185)),
+      fatG: String(todayLog.fatG ?? 62),
+      waterL: String(todayLog.waterL ?? 2.6),
+      leafyGreensG: String(todayLog.leafyGreensG),
+      steps: String(todayLog.steps),
+      sleepHours: String(todayLog.sleepHours),
+    });
+    setShowEditStatsModal(true);
+  };
 
   const currentDayMenu =
     XIAOXIANG_7DAY_MENU.find((d) => d.dayIndex === selectedMenuDay) ?? XIAOXIANG_7DAY_MENU[0];
@@ -64,9 +103,11 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
     true,
     false,
   ];
-  const checkedMealsCount = mealsChecked.filter(Boolean).length;
+  const foodItemsChecked = todayLog.foodItemsChecked ?? {};
+  const customFoodLogs: CustomFoodItem[] = todayLog.customFoodLogs ?? [];
 
-  const targetProtein = 146;
+  const checkedMealsCount = mealsChecked.filter(Boolean).length;
+  const targetProtein = state.userProfile.proteinTargetG[1] ?? 146;
   const targetKcalMin = todayLog.isTrainingDay
     ? state.userProfile.trainKcalTarget[0]
     : state.userProfile.restKcalTarget;
@@ -77,34 +118,135 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
     (item) => !shoppingChecked[item.id]
   ).length;
 
-  const toggleMeal = (idx: number) => {
-    const next: [boolean, boolean, boolean, boolean] = [...mealsChecked];
-    next[idx] = !next[idx];
-    // Recompute daily protein & calories cleanly from checked meals
-    const checkedProtein = DORM_FIXED_MEALS.reduce(
-      (sum, m, i) => sum + (next[i] ? m.proteinG : 0),
-      0
-    );
-    const checkedKcal = DORM_FIXED_MEALS.reduce(
-      (sum, m, i) => sum + (next[i] ? (todayLog.isTrainingDay ? m.trainKcal : m.restKcal) : 0),
-      0
-    );
-    onUpdateTodayNutrition({
-      mealsChecked: next,
-      proteinG: checkedProtein,
-      caloriesKcal: checkedKcal,
+  const recomputeTotals = (
+    nextMeals: [boolean, boolean, boolean, boolean],
+    nextFoods: Record<string, boolean>,
+    nextCustom: CustomFoodItem[],
+    isTrain: boolean
+  ) => {
+    let protein = 0;
+    let kcal = 0;
+
+    DORM_FIXED_MEALS.forEach((meal, mIdx) => {
+      const items = isTrain ? meal.itemsTrain : meal.itemsRest;
+      const mealKcal = isTrain ? meal.trainKcal : meal.restKcal;
+      const itemKeys = items.map((_, i) => `${meal.id}_${i}`);
+      const hasAnyItemOverride = itemKeys.some((k) => k in nextFoods);
+
+      if (hasAnyItemOverride) {
+        const checkedCount = itemKeys.filter((k) => nextFoods[k]).length;
+        const ratio = items.length > 0 ? checkedCount / items.length : 0;
+        protein += Math.round(meal.proteinG * ratio);
+        kcal += Math.round(mealKcal * ratio);
+      } else if (nextMeals[mIdx]) {
+        protein += meal.proteinG;
+        kcal += mealKcal;
+      }
     });
+
+    for (const cf of nextCustom) {
+      if (cf.checked) {
+        protein += cf.proteinG;
+        kcal += cf.kcal;
+      }
+    }
+
+    return { proteinG: protein, caloriesKcal: kcal };
+  };
+
+  const toggleMeal = (idx: number) => {
+    const meal = DORM_FIXED_MEALS[idx];
+    const nextDone = !mealsChecked[idx];
+    const nextMeals: [boolean, boolean, boolean, boolean] = [...mealsChecked];
+    nextMeals[idx] = nextDone;
+
+    const items = todayLog.isTrainingDay ? meal.itemsTrain : meal.itemsRest;
+    const nextFoods = { ...foodItemsChecked };
+    items.forEach((_, i) => {
+      nextFoods[`${meal.id}_${i}`] = nextDone;
+    });
+
+    const totals = recomputeTotals(nextMeals, nextFoods, customFoodLogs, todayLog.isTrainingDay);
+    onUpdateTodayNutrition({
+      mealsChecked: nextMeals,
+      foodItemsChecked: nextFoods,
+      ...totals,
+    });
+  };
+
+  const toggleSingleFoodItem = (mealIdx: number, itemIdx: number) => {
+    const meal = DORM_FIXED_MEALS[mealIdx];
+    const items = todayLog.isTrainingDay ? meal.itemsTrain : meal.itemsRest;
+    const key = `${meal.id}_${itemIdx}`;
+    const currentVal = key in foodItemsChecked ? foodItemsChecked[key] : mealsChecked[mealIdx];
+
+    const nextFoods = { ...foodItemsChecked };
+    // Initialize sibling items from meal state if not yet set
+    items.forEach((_, i) => {
+      const k = `${meal.id}_${i}`;
+      if (!(k in nextFoods)) {
+        nextFoods[k] = mealsChecked[mealIdx];
+      }
+    });
+    nextFoods[key] = !currentVal;
+
+    const allChecked = items.every((_, i) => Boolean(nextFoods[`${meal.id}_${i}`]));
+    const nextMeals: [boolean, boolean, boolean, boolean] = [...mealsChecked];
+    nextMeals[mealIdx] = allChecked;
+
+    const totals = recomputeTotals(nextMeals, nextFoods, customFoodLogs, todayLog.isTrainingDay);
+    onUpdateTodayNutrition({
+      mealsChecked: nextMeals,
+      foodItemsChecked: nextFoods,
+      ...totals,
+    });
+  };
+
+  const handleAddCustomFood = (mealIdx: number) => {
+    const name = newFoodName.trim();
+    if (!name) return;
+    const p = Math.max(0, Math.round(parseFloat(newFoodProtein) || 0));
+    const k = Math.max(0, Math.round(parseFloat(newFoodKcal) || 0));
+    const item: CustomFoodItem = {
+      id: `cf_${Date.now()}`,
+      mealIdx,
+      name,
+      proteinG: p,
+      kcal: k,
+      checked: true,
+    };
+    const nextCustom = [...customFoodLogs, item];
+    const totals = recomputeTotals(mealsChecked, foodItemsChecked, nextCustom, todayLog.isTrainingDay);
+    onUpdateTodayNutrition({
+      customFoodLogs: nextCustom,
+      ...totals,
+    });
+    setNewFoodName('');
+    setNewFoodProtein('15');
+    setNewFoodKcal('150');
+    setAddingMealIdx(null);
+  };
+
+  const toggleCustomFood = (id: string) => {
+    const nextCustom = customFoodLogs.map((f) =>
+      f.id === id ? { ...f, checked: !f.checked } : f
+    );
+    const totals = recomputeTotals(mealsChecked, foodItemsChecked, nextCustom, todayLog.isTrainingDay);
+    onUpdateTodayNutrition({ customFoodLogs: nextCustom, ...totals });
+  };
+
+  const deleteCustomFood = (id: string) => {
+    const nextCustom = customFoodLogs.filter((f) => f.id !== id);
+    const totals = recomputeTotals(mealsChecked, foodItemsChecked, nextCustom, todayLog.isTrainingDay);
+    onUpdateTodayNutrition({ customFoodLogs: nextCustom, ...totals });
   };
 
   const toggleDayType = () => {
     const nextIsTrain = !todayLog.isTrainingDay;
-    const recalcKcal = DORM_FIXED_MEALS.reduce(
-      (sum, m, i) => sum + (mealsChecked[i] ? (nextIsTrain ? m.trainKcal : m.restKcal) : 0),
-      0
-    );
+    const totals = recomputeTotals(mealsChecked, foodItemsChecked, customFoodLogs, nextIsTrain);
     onUpdateTodayNutrition({
       isTrainingDay: nextIsTrain,
-      caloriesKcal: recalcKcal || (nextIsTrain ? 2280 : 1960),
+      ...totals,
       carbsG: nextIsTrain ? 245 : 185,
     });
   };
@@ -118,17 +260,31 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
     });
   };
 
+  const handleSaveEditedStats = () => {
+    onUpdateTodayNutrition({
+      proteinG: Math.max(0, Math.round(parseFloat(editDraft.proteinG) || 0)),
+      caloriesKcal: Math.max(0, Math.round(parseFloat(editDraft.caloriesKcal) || 0)),
+      carbsG: Math.max(0, Math.round(parseFloat(editDraft.carbsG) || 0)),
+      fatG: Math.max(0, Math.round(parseFloat(editDraft.fatG) || 0)),
+      waterL: Math.max(0, Number((parseFloat(editDraft.waterL) || 0).toFixed(1))),
+      leafyGreensG: Math.max(0, Math.round(parseFloat(editDraft.leafyGreensG) || 0)),
+      steps: Math.max(0, Math.round(parseFloat(editDraft.steps) || 0)),
+      sleepHours: Math.max(0, Number((parseFloat(editDraft.sleepHours) || 0).toFixed(1))),
+    });
+    setShowEditStatsModal(false);
+  };
+
   return (
-    <div className="space-y-4 pb-28">
-      {/* Header matching Screen 04 */}
+    <div className="space-y-4 pb-36">
+      {/* Header */}
       <header className="flex items-start justify-between gap-2 pt-1">
-        <div>
+        <div className="min-w-0">
           <span className="text-xs font-medium text-slate-300">FitForge Pro</span>
           <div className="mt-0.5 flex items-center gap-2">
-            <h1 className="text-[28px] font-bold leading-tight text-white">今日暖食</h1>
-            <Soup className="h-7 w-7 text-amber-300" />
+            <h1 className="text-[26px] font-bold leading-tight text-white">今日暖食</h1>
+            <Soup className="h-6 w-6 text-amber-300" />
           </div>
-          <p className="mt-1 text-[12px] text-slate-300">
+          <p className="mt-0.5 text-[12px] text-slate-300">
             冬日宿舍低功率小锅 · 全热食（绝对禁金枪鱼）
           </p>
         </div>
@@ -151,53 +307,75 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
         </button>
       </header>
 
-      {/* Hero Protein / Calories Dual-Tone Ring Card (matching Screen 04) */}
-      <section className="glass-card flex items-center gap-4 p-4">
-        <div className="shrink-0">
-          <GlowingRingSvg
-            value={todayLog.proteinG}
-            max={targetProtein}
-            size={104}
-            strokeWidth={9}
-            variant="nutrition"
-            centerTop={`${todayLog.proteinG}`}
-            centerBottom={`/ ${targetProtein}g 蛋白`}
-          />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="tabular-nums flex items-center gap-1.5">
-            <span className="text-[22px] font-bold text-white">
-              {todayLog.caloriesKcal.toLocaleString()} kcal
-            </span>
-            <span className="text-sm font-semibold text-emerald-300">
-              · {kcalReached ? '已达标' : `目标 ${targetKcalMin}`}
-            </span>
-            {kcalReached && <BadgeCheck className="h-5 w-5 shrink-0 text-emerald-400" />}
+      {/* Hero Protein / Calories Dual-Tone Ring Card (clickable to edit exact macros) */}
+      <section className="glass-card p-4">
+        <div className="flex items-center gap-3.5">
+          <div className="shrink-0">
+            <GlowingRingSvg
+              value={todayLog.proteinG}
+              max={targetProtein}
+              size={98}
+              strokeWidth={8}
+              variant="nutrition"
+              centerTop={`${todayLog.proteinG}`}
+              centerBottom={`/ ${targetProtein}g 蛋白`}
+            />
           </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-1">
+              <div className="tabular-nums flex flex-wrap items-center gap-1">
+                <span className="text-[20px] font-bold text-white">
+                  {todayLog.caloriesKcal.toLocaleString()} kcal
+                </span>
+                <span className="text-xs font-semibold text-emerald-300">
+                  · {kcalReached ? '已达标' : `目标 ${targetKcalMin}`}
+                </span>
+                {kcalReached && <BadgeCheck className="h-4 w-4 shrink-0 text-emerald-400" />}
+              </div>
+              <button
+                type="button"
+                onClick={openEditStats}
+                aria-label="编辑今日营养数据"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/12 text-cyan-200 active:scale-95"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
-          <div className="tabular-nums mt-2.5 flex flex-wrap gap-1.5">
-            <span className="glass-pill px-2.5 py-1 text-[11px] font-medium text-slate-100">
-              碳水 {todayLog.carbsG ?? (todayLog.isTrainingDay ? 245 : 185)}g
-            </span>
-            <span className="glass-pill px-2.5 py-1 text-[11px] font-medium text-slate-100">
-              脂肪 {todayLog.fatG ?? 62}g
-            </span>
-            <span className="glass-pill px-2.5 py-1 text-[11px] font-medium text-slate-100">
-              饮水 {todayLog.waterL ?? 2.6}L
-            </span>
+            <div className="tabular-nums mt-2 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={openEditStats}
+                className="glass-pill px-2.5 py-1 text-[11px] font-medium text-slate-100"
+              >
+                碳水 {todayLog.carbsG ?? (todayLog.isTrainingDay ? 245 : 185)}g
+              </button>
+              <button
+                type="button"
+                onClick={openEditStats}
+                className="glass-pill px-2.5 py-1 text-[11px] font-medium text-slate-100"
+              >
+                脂肪 {todayLog.fatG ?? 62}g
+              </button>
+              <button
+                type="button"
+                onClick={openEditStats}
+                className="glass-pill px-2.5 py-1 text-[11px] font-medium text-slate-100"
+              >
+                饮水 {todayLog.waterL ?? 2.6}L
+              </button>
+            </div>
           </div>
         </div>
       </section>
 
-      {/* Today's 4 Meals Checklist Card (matching Screen 04) */}
+      {/* Today's 4 Meals Checklist with Per-Food-Item Check-in & Custom Food Entry */}
       <section className="glass-card p-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-[16px] font-bold text-white">
-            今日四餐进度 · {checkedMealsCount}/4
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[15px] font-bold text-white">
+            今日四餐打卡 · {checkedMealsCount}/4
           </h2>
-          <span className="text-[11px] text-cyan-200">
-            {currentDayMenu.code} · {currentDayMenu.greensDish}
-          </span>
+          <span className="text-[11px] text-cyan-200">点餐次展开逐项勾选吃了什么</span>
         </div>
 
         <div className="mt-3 space-y-2.5">
@@ -205,30 +383,46 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
             const done = mealsChecked[idx];
             const expanded = expandedMealIdx === idx;
             const items = todayLog.isTrainingDay ? meal.itemsTrain : meal.itemsRest;
+            const mealCustomFoods = customFoodLogs.filter((f) => f.mealIdx === idx);
+
+            const eatenCount = items.filter((_, i) => {
+              const k = `${meal.id}_${i}`;
+              return k in foodItemsChecked ? foodItemsChecked[k] : done;
+            }).length;
+
             return (
               <div
                 key={meal.id}
                 className="overflow-hidden rounded-2xl border border-white/18 bg-white/8 transition"
               >
-                <div className="flex min-h-[54px] items-center justify-between gap-2 px-3.5 py-2">
+                <div className="flex min-h-[54px] items-center justify-between gap-2 px-3 py-2">
                   <button
                     type="button"
                     onClick={() => setExpandedMealIdx(expanded ? null : idx)}
-                    className="flex-1 text-left"
+                    className="min-w-0 flex-1 text-left"
                   >
-                    <div className="tabular-nums text-[14px] font-semibold text-white">
-                      {todayLog.isTrainingDay ? meal.trainTitle : meal.restTitle}
+                    <div className="flex items-center gap-1.5">
+                      <span className="tabular-nums truncate text-[14px] font-semibold text-white">
+                        {todayLog.isTrainingDay ? meal.trainTitle : meal.restTitle}
+                      </span>
+                      {expanded ? (
+                        <ChevronUp className="h-4 w-4 shrink-0 text-slate-300" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 shrink-0 text-slate-300" />
+                      )}
                     </div>
-                    {meal.supplementHint && (
-                      <div className="mt-0.5 text-[11px] text-amber-200/90">
-                        {meal.supplementHint}
-                      </div>
-                    )}
+                    <div className="mt-0.5 text-[11px] text-slate-300">
+                      已吃 {eatenCount}/{items.length} 项
+                      {mealCustomFoods.length > 0 && ` + ${mealCustomFoods.length} 项加餐`}
+                      {meal.supplementHint && (
+                        <span className="ml-1.5 text-amber-200/90">· {meal.supplementHint}</span>
+                      )}
+                    </div>
                   </button>
 
                   <button
                     type="button"
-                    aria-label={`打卡 ${meal.label}`}
+                    aria-label={`一键打卡 ${meal.label}`}
                     onClick={() => toggleMeal(idx)}
                     className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full active:scale-90"
                   >
@@ -242,13 +436,136 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                   </button>
                 </div>
 
+                {/* Per-Food-Item Checkboxes + Add Custom Food */}
                 {expanded && (
-                  <div className="border-t border-white/12 bg-black/25 px-3.5 py-2.5 text-xs text-slate-200">
-                    <ul className="list-disc space-y-1 pl-4">
-                      {items.map((line, i) => (
-                        <li key={i}>{line}</li>
-                      ))}
-                    </ul>
+                  <div className="space-y-1.5 border-t border-white/12 bg-black/28 px-3 py-2.5">
+                    {items.map((line, itemIdx) => {
+                      const k = `${meal.id}_${itemIdx}`;
+                      const checked = k in foodItemsChecked ? foodItemsChecked[k] : done;
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => toggleSingleFoodItem(idx, itemIdx)}
+                          className="flex min-h-[38px] w-full items-center gap-2.5 rounded-xl bg-white/6 px-2.5 py-1.5 text-left text-xs transition active:scale-[0.99]"
+                        >
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                              checked
+                                ? 'border-emerald-400 bg-emerald-400 text-slate-950'
+                                : 'border-white/35 bg-transparent'
+                            }`}
+                          >
+                            {checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                          </span>
+                          <span
+                            className={`leading-snug ${
+                              checked ? 'text-slate-300 line-through' : 'text-white'
+                            }`}
+                          >
+                            {line}
+                          </span>
+                        </button>
+                      );
+                    })}
+
+                    {/* Custom added foods in this meal */}
+                    {mealCustomFoods.map((cf) => (
+                      <div
+                        key={cf.id}
+                        className="flex min-h-[38px] items-center justify-between gap-2 rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-2.5 py-1.5 text-xs"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleCustomFood(cf.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${
+                              cf.checked
+                                ? 'border-cyan-300 bg-cyan-400 text-slate-950'
+                                : 'border-white/35'
+                            }`}
+                          >
+                            {cf.checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                          </span>
+                          <span className={`truncate ${cf.checked ? 'text-white' : 'text-slate-400'}`}>
+                            {cf.name}{' '}
+                            <span className="tabular-nums text-[11px] text-cyan-200">
+                              (+{cf.proteinG}g / {cf.kcal}kcal)
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteCustomFood(cf.id)}
+                          aria-label="删除自定义食物"
+                          className="p-1 text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+
+                    {/* Inline add custom food form */}
+                    {addingMealIdx === idx ? (
+                      <div className="space-y-2 rounded-xl border border-white/20 bg-slate-950/60 p-2.5">
+                        <input
+                          type="text"
+                          value={newFoodName}
+                          onChange={(e) => setNewFoodName(e.target.value)}
+                          placeholder="输入吃了什么（如：水煮蛋 2 个 / 蛋白粉 1 勺）"
+                          className="w-full rounded-lg border border-white/20 bg-white/10 px-2.5 py-2 text-xs text-white placeholder:text-slate-400 focus:border-cyan-400 focus:outline-none"
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-2 py-1.5 text-xs">
+                            <span className="text-slate-300">蛋白(g)</span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              value={newFoodProtein}
+                              onChange={(e) => setNewFoodProtein(e.target.value)}
+                              className="tabular-nums w-full bg-transparent text-right font-bold text-white focus:outline-none"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-2 py-1.5 text-xs">
+                            <span className="text-slate-300">热量</span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              value={newFoodKcal}
+                              onChange={(e) => setNewFoodKcal(e.target.value)}
+                              className="tabular-nums w-full bg-transparent text-right font-bold text-white focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleAddCustomFood(idx)}
+                            className="flex-1 rounded-lg bg-cyan-400 py-1.5 text-xs font-bold text-slate-950"
+                          >
+                            保存并打卡
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAddingMealIdx(null)}
+                            className="rounded-lg bg-white/10 px-3 py-1.5 text-xs text-slate-300"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setAddingMealIdx(idx)}
+                        className="flex min-h-[34px] w-full items-center justify-center gap-1 rounded-xl border border-dashed border-white/25 text-xs font-medium text-cyan-200 hover:bg-white/6"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        记录额外吃了什么
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -257,16 +574,15 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
         </div>
       </section>
 
-      {/* Dual Bottom Cards: Supplements Check-in + Xiaoxiang Supermarket Shopping (matching Screen 04) */}
-      <section className="grid grid-cols-2 gap-3.5">
-        {/* Supplements Card */}
-        <div className="glass-card flex flex-col justify-between p-4">
-          <h3 className="text-[15px] font-bold text-white">补剂打卡</h3>
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
+      {/* Dual Bottom Cards: Supplements Check-in + Xiaoxiang Supermarket Shopping */}
+      <section className="grid grid-cols-2 gap-3">
+        <div className="glass-card flex flex-col justify-between p-3.5">
+          <h3 className="text-[14px] font-bold text-white">补剂打卡</h3>
+          <div className="mt-2 flex flex-wrap gap-1.5">
             <button
               type="button"
               onClick={() => onUpdateTodayNutrition({ d3Taken: !todayLog.d3Taken })}
-              className={`min-h-[34px] rounded-full border px-2.5 text-xs font-semibold ${
+              className={`min-h-[32px] rounded-full border px-2.5 text-[11px] font-semibold ${
                 todayLog.d3Taken
                   ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
                   : 'border-white/20 bg-white/8 text-slate-300'
@@ -277,7 +593,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
             <button
               type="button"
               onClick={() => onUpdateTodayNutrition({ bComplexTaken: !todayLog.bComplexTaken })}
-              className={`min-h-[34px] rounded-full border px-2.5 text-xs font-semibold ${
+              className={`min-h-[32px] rounded-full border px-2.5 text-[11px] font-semibold ${
                 todayLog.bComplexTaken
                   ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
                   : 'border-white/20 bg-white/8 text-slate-300'
@@ -288,7 +604,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
             <button
               type="button"
               onClick={() => onUpdateTodayNutrition({ vitCWithBeef: !todayLog.vitCWithBeef })}
-              className={`min-h-[34px] rounded-full border px-2.5 text-xs font-semibold ${
+              className={`min-h-[32px] rounded-full border px-2.5 text-[11px] font-semibold ${
                 todayLog.vitCWithBeef
                   ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
                   : 'border-white/20 bg-white/8 text-slate-300'
@@ -301,37 +617,36 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
               onClick={() =>
                 onUpdateTodayNutrition({ calciumSeparated: !todayLog.calciumSeparated })
               }
-              className={`min-h-[34px] rounded-full border px-2.5 text-[11px] font-semibold ${
+              className={`min-h-[32px] rounded-full border px-2.5 text-[10px] font-semibold ${
                 todayLog.calciumSeparated
                   ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-100'
                   : 'border-amber-400/50 bg-amber-500/20 text-amber-100'
               }`}
             >
-              钙片（避开牛肉≥2h）{todayLog.calciumSeparated ? '✓' : ''}
+              钙片避牛≥2h {todayLog.calciumSeparated ? '✓' : ''}
             </button>
           </div>
         </div>
 
-        {/* Xiaoxiang Supermarket Shopping Card */}
         <button
           type="button"
           onClick={() => setShowShoppingModal(true)}
-          className="glass-card flex flex-col justify-between p-4 text-left transition active:scale-[0.98]"
+          className="glass-card flex flex-col justify-between p-3.5 text-left transition active:scale-[0.98]"
         >
           <div>
-            <div className="flex items-center justify-between">
-              <h3 className="text-[15px] font-bold text-white">小象超市采买</h3>
-              <ShoppingBasket className="h-4 w-4 text-cyan-300" />
+            <div className="flex items-center justify-between gap-1">
+              <h3 className="truncate text-[14px] font-bold text-white">小象超市采买</h3>
+              <ShoppingBasket className="h-4 w-4 shrink-0 text-cyan-300" />
             </div>
-            <p className="tabular-nums mt-2 text-sm font-medium text-slate-200">
+            <p className="tabular-nums mt-1.5 text-sm font-medium text-slate-200">
               待买 {pendingShoppingCount} 项
             </p>
-            <p className="mt-0.5 text-[11px] text-slate-300/80">
-              {currentDayMenu.code} · {currentDayMenu.warmSoup.slice(0, 11)}
+            <p className="mt-0.5 truncate text-[11px] text-slate-300/80">
+              {currentDayMenu.code} · {currentDayMenu.warmSoup}
             </p>
           </div>
-          <div className="mt-3">
-            <span className="glass-pill inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-white">
+          <div className="mt-2.5">
+            <span className="glass-pill inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white">
               展开7日清单
               <ChevronRight className="h-3.5 w-3.5" />
             </span>
@@ -341,13 +656,13 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
 
       {/* Greens / Iodine / Sodium / Steps / Sleep Daily Compliance Strip */}
       <section className="glass-subcard p-3.5">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() =>
               onUpdateTodayNutrition({ leafyGreensG: todayLog.leafyGreensG >= 300 ? 0 : 300 })
             }
-            className={`min-h-[36px] rounded-full border px-3 text-xs font-medium ${
+            className={`min-h-[34px] rounded-full border px-3 text-[11px] font-medium ${
               todayLog.leafyGreensG >= 300
                 ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
                 : 'border-white/20 bg-white/8 text-slate-300'
@@ -358,7 +673,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
           <button
             type="button"
             onClick={() => onUpdateTodayNutrition({ iodineSource: !todayLog.iodineSource })}
-            className={`min-h-[36px] rounded-full border px-3 text-xs font-medium ${
+            className={`min-h-[34px] rounded-full border px-3 text-[11px] font-medium ${
               todayLog.iodineSource
                 ? 'border-cyan-400/50 bg-cyan-500/20 text-cyan-100'
                 : 'border-white/20 bg-white/8 text-slate-300'
@@ -371,7 +686,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
             onClick={() =>
               onUpdateTodayNutrition({ sodiumControlled: !todayLog.sodiumControlled })
             }
-            className={`min-h-[36px] rounded-full border px-3 text-xs font-medium ${
+            className={`min-h-[34px] rounded-full border px-3 text-[11px] font-medium ${
               todayLog.sodiumControlled
                 ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
                 : 'border-white/20 bg-white/8 text-slate-300'
@@ -382,7 +697,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
           <button
             type="button"
             onClick={() => onUpdateTodayNutrition({ fishServing: !todayLog.fishServing })}
-            className={`min-h-[36px] rounded-full border px-3 text-xs font-medium ${
+            className={`min-h-[34px] rounded-full border px-3 text-[11px] font-medium ${
               todayLog.fishServing
                 ? 'border-sky-400/50 bg-sky-500/20 text-sky-100'
                 : 'border-white/20 bg-white/8 text-slate-300'
@@ -395,131 +710,169 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
         <div className="tabular-nums mt-3 flex items-center justify-between border-t border-white/12 pt-2.5 text-xs text-slate-200">
           <button
             type="button"
-            onClick={() =>
-              onUpdateTodayNutrition({ steps: todayLog.steps >= 10000 ? 8000 : todayLog.steps + 500 })
-            }
+            onClick={openEditStats}
             className="inline-flex items-center gap-1.5"
           >
             <Footprints className="h-4 w-4 text-cyan-300" />
-            <span>步数 {todayLog.steps.toLocaleString()} / 8k~10k</span>
+            <span>步数 {todayLog.steps.toLocaleString()}</span>
           </button>
           <button
             type="button"
-            onClick={() =>
-              onUpdateTodayNutrition({
-                sleepHours: todayLog.sleepHours >= 8.5 ? 7.0 : Number((todayLog.sleepHours + 0.5).toFixed(1)),
-              })
-            }
+            onClick={openEditStats}
             className="inline-flex items-center gap-1.5"
           >
             <Moon className="h-4 w-4 text-violet-300" />
-            <span>睡眠 {todayLog.sleepHours}h / 7.5~8.0h</span>
+            <span>睡眠 {todayLog.sleepHours}h</span>
+          </button>
+          <button
+            type="button"
+            onClick={openEditStats}
+            className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] text-cyan-200"
+          >
+            修改数据
           </button>
         </div>
       </section>
 
-      {/* 7-Day Xiaoxiang Supermarket Warm Food & Shopping Modal */}
-      {showShoppingModal && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-4 backdrop-blur-sm">
-          <div className="glass-card max-h-[85vh] w-full max-w-[440px] overflow-y-auto p-5">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-bold text-white">7 日小象超市温食与采买单</h3>
+      {/* 7-Day Xiaoxiang Supermarket Modal (Portal z-[999], NEVER overlaps BottomNav!) */}
+      <ModalPortal
+        open={showShoppingModal}
+        onClose={() => setShowShoppingModal(false)}
+        title="7 日小象超市温食与采买单"
+        subtitle="宿舍低功率电煮锅专属方案 · 绝对禁金枪鱼"
+      >
+        <div className="space-y-3">
+          <div className="flex items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-[11px] text-rose-100">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
+            <span>硬性铁律：绝对禁用金枪鱼；D3/D6 固定摄入低汞三文鱼/青花鱼/鲈鱼。</span>
+          </div>
+
+          {/* 7-column compact grid — fits D1..D7 completely with ZERO horizontal cut-off */}
+          <div className="grid grid-cols-7 gap-1">
+            {XIAOXIANG_7DAY_MENU.map((day) => (
               <button
+                key={day.code}
                 type="button"
-                onClick={() => setShowShoppingModal(false)}
-                className="min-h-[40px] min-w-[40px] rounded-full bg-white/10 text-white"
+                onClick={() => setSelectedMenuDay(day.dayIndex)}
+                className={`min-h-[36px] rounded-xl text-xs font-bold transition ${
+                  selectedMenuDay === day.dayIndex
+                    ? 'border border-cyan-300/70 bg-cyan-500/30 text-white'
+                    : 'border border-white/15 bg-white/8 text-slate-300'
+                }`}
               >
-                ✕
+                {day.code}
               </button>
-            </div>
+            ))}
+          </div>
 
-            <div className="mt-2 flex items-center gap-1.5 rounded-xl border border-rose-400/40 bg-rose-500/15 px-3 py-1.5 text-[11px] text-rose-100">
-              <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
-              <span>硬性铁律：绝对禁用金枪鱼；D3/D6 固定摄入低汞三文鱼/青花鱼/鲈鱼。</span>
+          <div className="glass-subcard space-y-2 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <span className="font-bold text-white">
+                {currentDayMenu.code} · {currentDayMenu.dayTypeLabel}
+              </span>
+              <span className="tabular-nums text-cyan-200">
+                {currentDayMenu.targetKcal} kcal / 蛋白 {currentDayMenu.targetProteinG}g
+              </span>
             </div>
-
-            {/* D1 - D7 Selector */}
-            <div className="mt-3 flex gap-1.5 overflow-x-auto no-scrollbar">
-              {XIAOXIANG_7DAY_MENU.map((day) => (
-                <button
-                  key={day.code}
-                  type="button"
-                  onClick={() => setSelectedMenuDay(day.dayIndex)}
-                  className={`min-h-[40px] min-w-[46px] shrink-0 rounded-full text-xs font-bold transition ${
-                    selectedMenuDay === day.dayIndex
-                      ? 'glass-nav-active text-white'
-                      : 'glass-pill text-slate-300'
-                  }`}
-                >
-                  {day.code}
-                </button>
-              ))}
-            </div>
-
-            {/* Selected Day Details */}
-            <div className="glass-subcard mt-3 space-y-2 p-3.5 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-white">
-                  {currentDayMenu.code} · {currentDayMenu.dayTypeLabel}
-                </span>
-                <span className="tabular-nums text-cyan-200">
-                  {currentDayMenu.targetKcal} kcal / 蛋白 {currentDayMenu.targetProteinG}g
-                </span>
+            <div className="text-slate-200">🥬 蔬果：{currentDayMenu.greensDish}</div>
+            <div className="text-slate-200">🍲 暖汤：{currentDayMenu.warmSoup}</div>
+            {currentDayMenu.fishSwap && (
+              <div className="rounded-lg bg-sky-500/20 px-2.5 py-1.5 text-sky-100">
+                🐟 {currentDayMenu.fishSwap}
               </div>
-              <div className="text-slate-200">🥬 蔬果：{currentDayMenu.greensDish}</div>
-              <div className="text-slate-200">🍲 暖汤：{currentDayMenu.warmSoup}</div>
-              {currentDayMenu.fishSwap && (
-                <div className="rounded-lg bg-sky-500/20 px-2.5 py-1.5 text-sky-100">
-                  🐟 {currentDayMenu.fishSwap}
-                </div>
-              )}
-              <div className="text-[11px] text-amber-200/90">
-                ⚡ 电煮锅提示：{currentDayMenu.dormPotTip}
-              </div>
-            </div>
-
-            {/* Interactive Shopping List */}
-            <div className="mt-3 space-y-2">
-              <div className="text-xs font-semibold text-slate-300">
-                今日小象超市待买清单（勾选即入篮）
-              </div>
-              {currentDayMenu.shoppingItems.map((item) => {
-                const bought = Boolean(shoppingChecked[item.id]);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => toggleShoppingItem(item.id)}
-                    className="glass-subcard flex min-h-[48px] w-full items-center justify-between px-3.5 py-2 text-left"
-                  >
-                    <div>
-                      <div
-                        className={`text-sm font-semibold ${
-                          bought ? 'text-slate-400 line-through' : 'text-white'
-                        }`}
-                      >
-                        {item.name}
-                      </div>
-                      <div className="text-[11px] text-slate-300">
-                        {item.qty} · {item.tag}
-                      </div>
-                    </div>
-                    <span
-                      className={`flex h-6 w-6 items-center justify-center rounded-full border ${
-                        bought
-                          ? 'border-emerald-400 bg-emerald-400 text-slate-950'
-                          : 'border-white/30'
-                      }`}
-                    >
-                      {bought && <Check className="h-4 w-4 stroke-[3]" />}
-                    </span>
-                  </button>
-                );
-              })}
+            )}
+            <div className="text-[11px] text-amber-200/90">
+              ⚡ 电煮锅提示：{currentDayMenu.dormPotTip}
             </div>
           </div>
+
+          <div className="space-y-2">
+            <div className="text-xs font-semibold text-slate-300">
+              今日小象超市待买清单（勾选即入篮）
+            </div>
+            {currentDayMenu.shoppingItems.map((item) => {
+              const bought = Boolean(shoppingChecked[item.id]);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => toggleShoppingItem(item.id)}
+                  className="glass-subcard flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 py-2 text-left"
+                >
+                  <div className="min-w-0">
+                    <div
+                      className={`truncate text-sm font-semibold ${
+                        bought ? 'text-slate-400 line-through' : 'text-white'
+                      }`}
+                    >
+                      {item.name}
+                    </div>
+                    <div className="text-[11px] text-slate-300">
+                      {item.qty} · {item.tag}
+                    </div>
+                  </div>
+                  <span
+                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                      bought
+                        ? 'border-emerald-400 bg-emerald-400 text-slate-950'
+                        : 'border-white/30'
+                    }`}
+                  >
+                    {bought && <Check className="h-4 w-4 stroke-[3]" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      )}
+      </ModalPortal>
+
+      {/* Edit Today's Nutrition / Steps / Sleep Modal (Portal z-[999]) */}
+      <ModalPortal
+        open={showEditStatsModal}
+        onClose={() => setShowEditStatsModal(false)}
+        title="修改今日饮食与生活数据"
+        subtitle="所有数值修改后立即持久化保存"
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2.5">
+            {(
+              [
+                { key: 'proteinG', label: '蛋白质 (g)' },
+                { key: 'caloriesKcal', label: '总热量 (kcal)' },
+                { key: 'carbsG', label: '碳水 (g)' },
+                { key: 'fatG', label: '脂肪 (g)' },
+                { key: 'waterL', label: '饮水 (L)' },
+                { key: 'leafyGreensG', label: '深绿叶菜 (g)' },
+                { key: 'steps', label: '今日步数' },
+                { key: 'sleepHours', label: '昨晚睡眠 (h)' },
+              ] as const
+            ).map((f) => (
+              <div key={f.key} className="glass-subcard p-2.5">
+                <label className="block text-[11px] text-slate-300">{f.label}</label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  step={f.key === 'waterL' || f.key === 'sleepHours' ? '0.1' : '1'}
+                  value={editDraft[f.key]}
+                  onChange={(e) =>
+                    setEditDraft((prev) => ({ ...prev, [f.key]: e.target.value }))
+                  }
+                  className="tabular-nums mt-1 w-full bg-transparent text-base font-bold text-white focus:outline-none"
+                />
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSaveEditedStats}
+            className="cta-complete-set mt-2 w-full text-sm font-bold text-white"
+          >
+            保存今日数据
+          </button>
+        </div>
+      </ModalPortal>
     </div>
   );
 };
