@@ -24,7 +24,7 @@ import {
 import type {
   ActiveSession,
   AppSettings,
-  AppStateV3,
+  AppStateV4,
   DayType,
   ExerciseLog,
   MuscleId,
@@ -55,7 +55,7 @@ function todayIsoDate(): string {
 }
 
 export const App: React.FC = () => {
-  const [state, setState] = useState<AppStateV3>(() => createSeedAppState());
+  const [state, setState] = useState<AppStateV4>(() => createSeedAppState());
   const [activeTab, setActiveTab] = useState<NavTab>('workout');
   const [selectedExerciseId, setSelectedExerciseId] = useState<string | null>(null);
   const [muscleFilter, setMuscleFilter] = useState<MuscleId | null>(null);
@@ -108,7 +108,7 @@ export const App: React.FC = () => {
   }, []);
 
   // Persist helper
-  const commitState = useCallback((updater: (prev: AppStateV3) => AppStateV3) => {
+  const commitState = useCallback((updater: (prev: AppStateV4) => AppStateV4) => {
     setState((prev) => {
       const next = updater(prev);
       saveAppState(next).catch(() => {});
@@ -466,7 +466,7 @@ export const App: React.FC = () => {
   );
 
   const handleUpdateProfile = useCallback(
-    (patch: Partial<AppStateV3['userProfile']>) => {
+    (patch: Partial<AppStateV4['userProfile']>) => {
       commitState((prev) => ({
         ...prev,
         userProfile: { ...prev.userProfile, ...patch },
@@ -476,9 +476,9 @@ export const App: React.FC = () => {
   );
 
   const handleImportState = useCallback(
-    (imported: AppStateV3) => {
+    (imported: AppStateV4) => {
       commitState(() => imported);
-      showToast('备份已通过校验并成功恢复（schemaVersion: 3）');
+      showToast('备份已通过校验并成功恢复（schemaVersion: 4）');
     },
     [commitState, showToast]
   );

@@ -27,9 +27,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelect }) => 
       className="pointer-events-none fixed inset-x-0 bottom-0 z-40 mx-auto max-w-[460px] px-4"
       style={{ paddingBottom: 'max(14px, env(safe-area-inset-bottom))' }}
     >
-      <div className="pointer-events-auto flex items-center justify-between gap-2.5">
-        {/* Inset Floating Liquid Glass Capsule Bar */}
-        <div className="glass-nav-capsule flex flex-1 items-center justify-between p-1.5">
+      <div className="pointer-events-auto flex items-center justify-between gap-3">
+        {/* Strict Inset Floating Liquid Glass Capsule Bar (60px height, 4px padding, overflow hidden) */}
+        <div className="glass-nav-capsule flex flex-1 items-center justify-between gap-1">
           {CAPSULE_TABS.map(({ id, label, Icon }) => {
             const isActive = activeTab === id;
             return (
@@ -37,21 +37,21 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeTab, onSelect }) => 
                 key={id}
                 type="button"
                 onClick={() => onSelect(id)}
-                className={`flex min-h-[48px] min-w-[48px] flex-1 flex-col items-center justify-center gap-0.5 px-2 py-1.5 transition-all duration-200 ${
+                className={`flex h-full min-w-[48px] flex-1 flex-col items-center justify-center gap-0.5 px-2 transition-colors duration-200 ${
                   isActive
                     ? 'glass-nav-active text-white'
-                    : 'text-slate-300/80 hover:text-white'
+                    : 'rounded-full text-slate-300/80 hover:text-white'
                 }`}
                 aria-current={isActive ? 'page' : undefined}
               >
-                <Icon className={`h-[19px] w-[19px] ${isActive ? 'stroke-[2.3]' : 'stroke-[1.9]'}`} />
+                <Icon className={`h-[18px] w-[18px] ${isActive ? 'stroke-[2.3]' : 'stroke-[1.9]'}`} />
                 <span className="text-[11px] font-medium leading-none">{label}</span>
               </button>
             );
           })}
         </div>
 
-        {/* Detached Circular Search & Readiness Diagnosis Orb */}
+        {/* Detached Circular Search & Readiness Diagnosis Orb (60x60) */}
         <button
           type="button"
           onClick={() => onSelect('search')}

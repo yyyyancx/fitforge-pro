@@ -4,12 +4,14 @@ import {
   MUSCLE_GROUP_LANDMARKS,
   MUSCLE_METADATA,
   type AppStateV3,
+  type AppStateV4,
   type BodyMetricEntry,
   type ExerciseDef,
   type JointId,
   type MuscleGroupKey,
   type MuscleId,
   type NutritionDayLog,
+  type NutritionTrackMode,
   type ReadinessInput,
   type ReadinessResult,
   type ReadinessStatus,
@@ -1002,6 +1004,95 @@ export function migrateFromV2ToV3(rawV2: Record<string, unknown>): AppStateV3 {
       consecutiveTrainDays: rawSettings.consecutiveTrainDays ?? 0,
       nextDayType: rawSettings.nextDayType ?? 'push',
       deloadSelfCheck: rawSettings.deloadSelfCheck ?? [true, true, true],
+    },
+  };
+}
+
+/**
+ * 运行时 Schema v4 校验
+ */
+export function validateAppStateV4(raw: unknown): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (!raw || typeof raw !== 'object') {
+    return { valid: false, errors: ['根对象无效'] };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.schemaVersion !== 4) {
+    errors.push(`schemaVersion 必须为 4，实际为 ${String(obj.schemaVersion)}`);
+  }
+  if (!obj.userProfile || typeof obj.userProfile !== 'object') {
+    errors.push('缺少 userProfile');
+  }
+  if (!Array.isArray(obj.exercises) || obj.exercises.length === 0) {
+    errors.push('exercises 必须为非空数组');
+  }
+  if (!Array.isArray(obj.workouts)) {
+    errors.push('workouts 必须为数组');
+  }
+  if (!Array.isArray(obj.nutritionLogs)) {
+    errors.push('nutritionLogs 必须为数组');
+  }
+  if (!Array.isArray(obj.bodyMetrics)) {
+    errors.push('bodyMetrics 必须为数组');
+  }
+  return { valid: errors.length === 0, errors };
+}
+
+/**
+ * v3 -> v4 无损数据迁移（Patch B §1）：
+ * 升至 schemaVersion: 4，补齐 defaultNutritionMode、dayMode、mealModes，
+ * 100% 保留全部历史 workouts、bodyMetrics、exercises、activeSession 与自定义视频链接。
+ */
+export function migrateFromV3ToV4(
+  oldState: AppStateV3 | Record<string, unknown>
+): AppStateV4 {
+  const raw = oldState as Record<string, unknown>;
+  const baseV3: AppStateV3 =
+    raw.schemaVersion === 2
+      ? migrateFromV2ToV3(raw)
+      : (raw as unknown as AppStateV3);
+
+  const defaultMode: NutritionTrackMode =
+    baseV3.userProfile?.defaultNutritionMode === 'fresh_cook'
+      ? 'fresh_cook'
+      : 'quick_warm';
+
+  const upgradedNutritionLogs: NutritionDayLog[] = (baseV3.nutritionLogs ?? []).map(
+    (log) => ({
+      ...log,
+      dayMode:
+        log.dayMode === 'fresh_cook' || log.dayMode === 'quick_warm'
+          ? log.dayMode
+          : defaultMode,
+      mealModes: log.mealModes ? { ...log.mealModes } : {},
+    })
+  );
+
+  return {
+    schemaVersion: 4,
+    userProfile: {
+      ...DEFAULT_USER_PROFILE,
+      ...(baseV3.userProfile ?? {}),
+      defaultNutritionMode: defaultMode,
+    },
+    exercises: (baseV3.exercises ?? DEFAULT_EXERCISES).map((ex) => ({ ...ex })),
+    workouts: [...(baseV3.workouts ?? [])],
+    activeSession: baseV3.activeSession ? { ...baseV3.activeSession } : null,
+    nutritionLogs: upgradedNutritionLogs,
+    bodyMetrics: [...(baseV3.bodyMetrics ?? [])],
+    settings: {
+      ...(baseV3.settings ?? {
+        theme: 'liquid_glass',
+        barWeightKg: 20,
+        availablePlatesKg: [20, 15, 10, 5, 2.5, 1.25],
+        hapticsEnabled: true,
+        wakeLockEnabled: true,
+        soundEnabled: true,
+        currentWeek: 2,
+        consecutiveTrainDays: 0,
+        nextDayType: 'push',
+        deloadSelfCheck: [true, true, true],
+      }),
     },
   };
 }

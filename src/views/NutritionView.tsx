@@ -23,16 +23,23 @@ import { GlowingRingSvg } from '../components/ChartsSvg';
 import { ModalPortal } from '../components/ModalPortal';
 import {
   DORM_FIXED_MEALS,
+  DORM_HYGIENE_RULES,
   XIAOXIANG_7DAY_MENU,
-  getDailyFullShoppingList,
+  getDayTrackPlan,
   getWeeklyConsolidatedShoppingList,
   type FullShoppingEntry,
 } from '../data/nutrition';
 import { calcAdaptiveNutritionTargets, compute10DayReview } from '../engine/algorithms';
-import type { AppStateV3, CustomFoodItem, NutritionDayLog } from '../types/schema';
+import type {
+  AppStateV4,
+  CustomFoodItem,
+  MealSlotId,
+  NutritionDayLog,
+  NutritionTrackMode,
+} from '../types/schema';
 
 interface NutritionViewProps {
-  state: AppStateV3;
+  state: AppStateV4;
   onUpdateTodayNutrition: (patch: Partial<NutritionDayLog>) => void;
   onUpdateBodyStats?: (weightKg: number, waistCm: number) => void;
 }
@@ -148,13 +155,41 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
     ]
   );
 
+  const dayMode: NutritionTrackMode =
+    todayLog.dayMode ?? state.userProfile.defaultNutritionMode ?? 'quick_warm';
+  const mealModes: Partial<Record<MealSlotId, NutritionTrackMode>> =
+    todayLog.mealModes ?? {};
+
   const currentDayMenu =
     XIAOXIANG_7DAY_MENU.find((d) => d.dayIndex === selectedMenuDay) ?? XIAOXIANG_7DAY_MENU[0];
 
-  const fullDailyShopping = useMemo(
-    () => [...getDailyFullShoppingList(currentDayMenu), ...customShopping],
-    [currentDayMenu, customShopping]
+  const activeTrackPlan = useMemo(
+    () => getDayTrackPlan(selectedMenuDay, dayMode),
+    [selectedMenuDay, dayMode]
   );
+
+  const fullDailyShopping = useMemo(
+    () => [...activeTrackPlan.groceryList, ...customShopping],
+    [activeTrackPlan.groceryList, customShopping]
+  );
+
+  const handleSetDayMode = (nextMode: NutritionTrackMode) => {
+    onUpdateTodayNutrition({
+      dayMode: nextMode,
+      mealModes: {},
+    });
+  };
+
+  const handleToggleMealMode = (mealId: MealSlotId) => {
+    const current = mealModes[mealId] ?? dayMode;
+    const next: NutritionTrackMode = current === 'quick_warm' ? 'fresh_cook' : 'quick_warm';
+    onUpdateTodayNutrition({
+      mealModes: {
+        ...mealModes,
+        [mealId]: next,
+      },
+    });
+  };
 
   const weeklyShopping = useMemo(() => getWeeklyConsolidatedShoppingList(), []);
 
@@ -366,6 +401,43 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
         </button>
       </header>
 
+      {/* Dual-Track Nutrition Mode Segmented Switch (Patch B §2) */}
+      <section className="space-y-2">
+        <div className="glass-pill grid grid-cols-2 p-1">
+          <button
+            type="button"
+            onClick={() => handleSetDayMode('quick_warm')}
+            className={`min-h-[40px] rounded-full px-3 text-xs font-bold transition ${
+              dayMode === 'quick_warm' ? 'glass-nav-active text-white' : 'text-slate-300'
+            }`}
+          >
+            ⚡ 即食快手版 (5–8 min)
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSetDayMode('fresh_cook')}
+            className={`min-h-[40px] rounded-full px-3 text-xs font-bold transition ${
+              dayMode === 'fresh_cook' ? 'glass-nav-active text-white' : 'text-slate-300'
+            }`}
+          >
+            🥘 买菜现煮版 (15–20 min)
+          </button>
+        </div>
+
+        {dayMode === 'fresh_cook' && (
+          <div className="rounded-2xl border border-amber-300/40 bg-amber-500/15 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-100">
+            <div className="font-bold text-amber-200">
+              ⚠️ 宿舍电煮锅现煮卫生与防跳闸铁律（500–600W）
+            </div>
+            <ul className="mt-1 space-y-0.5">
+              {DORM_HYGIENE_RULES.map((rule, rIdx) => (
+                <li key={rIdx}>• {rule}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
+
       {/* Hero Protein / Calories Dual-Tone Ring Card (clickable to edit exact macros) */}
       <section className="glass-card p-4">
         <div className="flex items-center gap-3.5">
@@ -479,7 +551,25 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
           {DORM_FIXED_MEALS.map((meal, idx) => {
             const done = mealsChecked[idx];
             const expanded = expandedMealIdx === idx;
-            const items = todayLog.isTrainingDay ? meal.itemsTrain : meal.itemsRest;
+            const effectiveMealMode: NutritionTrackMode = mealModes[meal.id] ?? dayMode;
+            const supportsFreshCook = meal.id === 'lunch' || meal.id === 'dinner';
+            const freshPlanForMeal =
+              supportsFreshCook && effectiveMealMode === 'fresh_cook'
+                ? getDayTrackPlan(selectedMenuDay, 'fresh_cook')
+                : null;
+            const items = freshPlanForMeal
+              ? meal.id === 'lunch'
+                ? freshPlanForMeal.lunchItems
+                : freshPlanForMeal.dinnerItems
+              : todayLog.isTrainingDay
+                ? meal.itemsTrain
+                : meal.itemsRest;
+            const effectiveCookSteps = freshPlanForMeal
+              ? freshPlanForMeal.cookingSteps
+              : meal.cookingSteps;
+            const effectiveCookMin = freshPlanForMeal
+              ? Math.round(freshPlanForMeal.waterMl / 30)
+              : meal.cookingTimeMin;
             const mealCustomFoods = customFoodLogs.filter((f) => f.mealIdx === idx);
 
             const eatenCount = items.filter((_, i) => {
@@ -510,12 +600,27 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                     </div>
                     <div className="mt-0.5 text-[11px] text-slate-300">
                       已吃 {eatenCount}/{items.length} 项
+                      {supportsFreshCook && (
+                        <span className="ml-1.5 rounded bg-white/12 px-1.5 py-0.5 text-[10px] text-cyan-200">
+                          {effectiveMealMode === 'fresh_cook' ? '现煮版' : '快手版'}
+                        </span>
+                      )}
                       {mealCustomFoods.length > 0 && ` + ${mealCustomFoods.length} 项加餐`}
                       {meal.supplementHint && (
                         <span className="ml-1.5 text-amber-200/90">· {meal.supplementHint}</span>
                       )}
                     </div>
                   </button>
+
+                  {supportsFreshCook && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleMealMode(meal.id)}
+                      className="shrink-0 rounded-full border border-white/20 bg-white/10 px-2 py-1 text-[10px] font-semibold text-cyan-200 active:scale-95"
+                    >
+                      {effectiveMealMode === 'fresh_cook' ? '切快手' : '切现煮'}
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -615,7 +720,8 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                       >
                         <span className="inline-flex items-center gap-1.5">
                           <ChefHat className="h-3.5 w-3.5 text-amber-300" />
-                          买了怎么做？（约 {meal.cookingTimeMin} 分钟 · 宿舍小功率锅）
+                          买了怎么做？（约 {effectiveCookMin} 分钟 ·{' '}
+                          {effectiveMealMode === 'fresh_cook' ? '现煮热锅' : '快手小锅'}）
                         </span>
                         {openMealRecipeIdx === idx ? (
                           <ChevronUp className="h-4 w-4" />
@@ -625,7 +731,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                       </button>
                       {openMealRecipeIdx === idx && (
                         <ol className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-amber-50/95">
-                          {meal.cookingSteps.map((step, sIdx) => (
+                          {effectiveCookSteps.map((step, sIdx) => (
                             <li key={sIdx} className="flex gap-1.5">
                               <span className="tabular-nums flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-amber-400/25 text-[10px] font-bold text-amber-200">
                                 {sIdx + 1}
@@ -952,21 +1058,23 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
               <div className="glass-subcard space-y-1.5 p-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <span className="font-bold text-white">
-                    {currentDayMenu.code} · {currentDayMenu.dayTypeLabel}
+                    {activeTrackPlan.code} · {activeTrackPlan.dayTypeLabel}
                   </span>
                   <span className="tabular-nums text-cyan-200">
-                    {currentDayMenu.targetKcal} kcal / 蛋白 {currentDayMenu.targetProteinG}g
+                    {activeTrackPlan.targetKcal} kcal / 蛋白 {activeTrackPlan.targetProteinG}g
                   </span>
                 </div>
-                <div className="text-slate-200">🥬 蔬果：{currentDayMenu.greensDish}</div>
-                <div className="text-slate-200">🍲 暖汤：{currentDayMenu.warmSoup}</div>
-                {currentDayMenu.fishSwap && (
-                  <div className="rounded-lg bg-sky-500/20 px-2.5 py-1 text-sky-100">
-                    🐟 {currentDayMenu.fishSwap}
-                  </div>
-                )}
-                <div className="text-[11px] text-amber-200/90">
-                  ⚡ 电煮锅要点：{currentDayMenu.dormPotTip}
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>⏱ {activeTrackPlan.prepTimeLabel} · 加水 {activeTrackPlan.waterMl}mL</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSetDayMode(dayMode === 'quick_warm' ? 'fresh_cook' : 'quick_warm')
+                    }
+                    className="rounded-full bg-cyan-500/20 px-2 py-0.5 font-semibold text-cyan-200"
+                  >
+                    {dayMode === 'quick_warm' ? '切换现煮版清单' : '切换快手版清单'}
+                  </button>
                 </div>
 
                 {/* Step-by-step cooking tutorial for the selected day's groceries */}
@@ -978,7 +1086,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                   >
                     <span className="inline-flex items-center gap-1.5">
                       <ChefHat className="h-4 w-4 text-amber-300" />
-                      买了怎么做（{currentDayMenu.code} 电煮锅分步教程 · 约 {currentDayMenu.cookingTimeMin} 分钟）
+                      买了怎么做（{activeTrackPlan.code} {dayMode === 'fresh_cook' ? '现煮分步' : '快手分步'}）
                     </span>
                     {showDayRecipe ? (
                       <ChevronUp className="h-4 w-4" />
@@ -988,7 +1096,7 @@ export const NutritionView: React.FC<NutritionViewProps> = ({
                   </button>
                   {showDayRecipe && (
                     <ol className="mt-2 space-y-1.5 text-[11px] leading-relaxed text-slate-100">
-                      {currentDayMenu.cookingSteps.map((st, idx) => (
+                      {activeTrackPlan.cookingSteps.map((st, idx) => (
                         <li key={idx} className="flex gap-1.5">
                           <span className="tabular-nums flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-amber-400/25 text-[10px] font-bold text-amber-200">
                             {idx + 1}

@@ -1,4 +1,11 @@
-import type { AppStateV3, BodyMetricEntry, NutritionDayLog, UserProfile, WorkoutLog } from '../types/schema';
+import type {
+  AppStateV4,
+  BodyMetricEntry,
+  NutritionDayLog,
+  NutritionTrackMode,
+  UserProfile,
+  WorkoutLog,
+} from '../types/schema';
 import { DEFAULT_EXERCISES } from './exercises';
 
 export const DEFAULT_USER_PROFILE: UserProfile = {
@@ -17,6 +24,7 @@ export const DEFAULT_USER_PROFILE: UserProfile = {
     '钙片',
     '海带/裙带菜干/紫菜（碘来源）',
   ],
+  defaultNutritionMode: 'quick_warm',
 };
 
 export interface DormMealPlanItem {
@@ -475,6 +483,355 @@ export function getWeeklyConsolidatedShoppingList(): {
   return { freshWeekly, stapleWeekly, pantryWeekly };
 }
 
+export const DORM_HYGIENE_RULES: string[] = [
+  '小功率电煮锅（500–600W）：单次加水 <= 锅体 MAX 线的 2/3，严防沸腾溢出导致宿舍跳闸。',
+  '生肉薄片务必分批下锅，避免一次性投入粘连夹生；撇净表面浮沫更清爽。',
+  '生熟筷子严格分离：夹完生肉的筷子必须入沸水持续烫煮 >= 60 秒灭菌，或直接更换熟食专用筷！',
+];
+
+export interface FreshCookDaySpec {
+  dayIndex: number; // 1..7
+  code: string;
+  isTrainingDay: boolean;
+  dayTypeLabel: string;
+  targetKcal: number;
+  targetProteinG: number;
+  waterMl: number;
+  prepTimeMin: number;
+  lunchItems: string[];
+  dinnerItems: string[];
+  cookingSteps: string[];
+  freshGroceryList: FullShoppingEntry[];
+}
+
+/**
+ * Track B（fresh_cook，15–20 min）：小象超市买菜现煮热饭版 7 日方案（严格等宏量，绝对禁金枪鱼）
+ */
+export const FRESH_COOK_7DAY_MENU: FreshCookDaySpec[] = [
+  {
+    dayIndex: 1,
+    code: 'D1',
+    isTrainingDay: true,
+    dayTypeLabel: '训练日 · 推日（现煮热锅）',
+    targetKcal: 2330,
+    targetProteinG: 146,
+    waterMl: 500,
+    prepTimeMin: 16,
+    lunchItems: [
+      '鲜去皮鸡腿肉 130g（切薄片一锅煮）',
+      '冷卡 0 脂荞麦面 2 包（120g）',
+      '小象上海青 150g + 姜丝去腥',
+    ],
+    dinnerItems: [
+      '鲜瘦牛肉片 120g + 嫩豆腐 150g + 鸡蛋 1 个',
+      '冷卡 0 脂荞麦面 2 包（120g）',
+      '小象上海青 150g（全天共 300g，随牛肉服维 C 100mg）',
+    ],
+    cookingSteps: [
+      '电煮锅加 500mL 水（<= MAX 2/3），放姜丝烧开，分批下鲜肉片煮 4 min 并撇净浮沫。',
+      '将夹生肉的筷子入沸水烫煮 >= 60s 灭菌或换熟食筷；下嫩豆腐 150g 与荞麦面煮 5 min。',
+      '淋入鸡蛋液、下上海青盖盖焖 2 min，少盐出锅（汤底最多喝 1/3）。',
+    ],
+    freshGroceryList: [
+      { id: 'fc_d1_chicken', name: '鲜去皮鸡腿肉（小象生鲜）', qty: '130g', tag: '午餐鲜肉', category: 'fresh' },
+      { id: 'fc_d1_beef', name: '鲜瘦牛肉片（小象生鲜）', qty: '120g', tag: '晚餐红肉+维C', category: 'fresh' },
+      { id: 'fc_d1_tofu', name: '内酯嫩豆腐', qty: '150g', tag: '蛋白配菜', category: 'fresh' },
+      { id: 'fc_d1_veg', name: '小象上海青', qty: '300g', tag: '深绿叶菜', category: 'fresh' },
+      { id: 'fc_d1_egg', name: '鲜鸡蛋', qty: '1枚', tag: '暖汤', category: 'fresh' },
+      { id: 'fc_d1_banana', name: '香蕉 + 姜丝', qty: '1~2根', tag: '练前碳水', category: 'fresh' },
+    ],
+  },
+  {
+    dayIndex: 2,
+    code: 'D2',
+    isTrainingDay: true,
+    dayTypeLabel: '训练日 · 拉日（现煮热锅）',
+    targetKcal: 2340,
+    targetProteinG: 147,
+    waterMl: 550,
+    prepTimeMin: 18,
+    lunchItems: [
+      '鲜鸡胸薄片 140g + 沙瓤番茄 1 个',
+      '冷卡 0 脂荞麦面 2 包（120g）',
+      '高山娃娃菜 150g',
+    ],
+    dinnerItems: [
+      '鲜猪里脊片 120g + 豆腐 120g + 干紫菜 5g',
+      '冷卡 0 脂荞麦面 2 包（120g）',
+      '高山娃娃菜 150g（全天共 300g）',
+    ],
+    cookingSteps: [
+      '电煮锅加 550mL 水烧开，先下番茄丁煮 4 min 熬出酸甜底汤。',
+      '分批下猪里脊/鸡胸薄片煮 5 min 撇浮沫（生筷沸水烫 60s 或换熟筷）。',
+      '下荞麦面、娃娃菜、豆腐 120g 与紫菜 5g 煮 3 min，关火焖 1 min 出锅。',
+    ],
+    freshGroceryList: [
+      { id: 'fc_d2_chicken', name: '鲜鸡胸薄片', qty: '140g', tag: '午餐鲜肉', category: 'fresh' },
+      { id: 'fc_d2_pork', name: '鲜猪里脊片', qty: '120g', tag: '晚餐瘦肉', category: 'fresh' },
+      { id: 'fc_d2_tomato', name: '沙瓤番茄', qty: '1个', tag: '汤底', category: 'fresh' },
+      { id: 'fc_d2_veg', name: '高山娃娃菜', qty: '300g', tag: '深绿/浅绿菜', category: 'fresh' },
+      { id: 'fc_d2_tofu', name: '嫩豆腐 + 紫菜干', qty: '120g + 5g', tag: '碘与蛋白', category: 'fresh' },
+    ],
+  },
+  {
+    dayIndex: 3,
+    code: 'D3',
+    isTrainingDay: true,
+    dayTypeLabel: '训练日 · 腿日（鲜三文鱼日 #1）',
+    targetKcal: 2350,
+    targetProteinG: 148,
+    waterMl: 480,
+    prepTimeMin: 18,
+    lunchItems: [
+      '鲜鸡胸肉 140g（切薄片清煮）',
+      '冷卡 0 脂荞麦面 2 包（120g）',
+      '鲜嫩菠菜 150g（先沸水焯 40s 去草酸）',
+    ],
+    dinnerItems: [
+      '鲜三文鱼排 130g（低汞 EPA/DHA，绝对禁金枪鱼）',
+      '鲜菌菇 100g + 冷卡荞麦面 2 包（120g）',
+      '鲜嫩菠菜 150g（全天共 300g）',
+    ],
+    cookingSteps: [
+      '先将鲜菠菜快速沸水焯 40 秒捞出倒掉焯水去草酸。',
+      '换 480mL 清水下鲜菌菇 100g 煮 4 min 出鲜味。',
+      '放入鲜三文鱼排 130g + 姜片，转小火盖盖焖煮 7 min（切勿猛搅防鱼排散碎；生筷烫煮 >= 60s）。',
+      '最后下焯好的菠菜微热 1 min 即可配荞麦面享用。',
+    ],
+    freshGroceryList: [
+      { id: 'fc_d3_salmon', name: '鲜三文鱼排（低汞 EPA/DHA · 无金枪鱼）', qty: '130g', tag: '晚餐鱼日 #1', category: 'fresh' },
+      { id: 'fc_d3_chicken', name: '鲜鸡胸肉', qty: '140g', tag: '午餐鲜肉', category: 'fresh' },
+      { id: 'fc_d3_mushroom', name: '鲜菌菇（白玉菇/海鲜菇）', qty: '100g', tag: '鲜汤底', category: 'fresh' },
+      { id: 'fc_d3_spinach', name: '鲜菠菜', qty: '300g', tag: '深绿叶菜', category: 'fresh' },
+      { id: 'fc_d3_ginger', name: '老姜 + 香蕉', qty: '少许 + 1根', tag: '去腥/练前', category: 'fresh' },
+    ],
+  },
+  {
+    dayIndex: 4,
+    code: 'D4',
+    isTrainingDay: true,
+    dayTypeLabel: '训练日 · 上肢强化（现煮热锅）',
+    targetKcal: 2320,
+    targetProteinG: 146,
+    waterMl: 520,
+    prepTimeMin: 17,
+    lunchItems: [
+      '鲜瘦牛肉片 120g（随餐服维 C 100mg）',
+      '冬瓜 150g + 海带结 40g（碘来源）',
+      '冷卡荞麦面 2 包 + 罗马生菜 150g',
+    ],
+    dinnerItems: [
+      '鲜虾仁 150g + 鸡蛋 1 个',
+      '冷卡荞麦面 2 包（120g）',
+      '罗马生菜 150g（全天共 300g）',
+    ],
+    cookingSteps: [
+      '电煮锅加 520mL 水烧开，先下海带结 40g 与薄冬瓜片 150g 煮 6 min 至软透。',
+      '分批下瘦牛肉片或鲜虾仁煮 4 min（生筷沸水烫 60s 或换熟筷）。',
+      '下荞麦面煮软，最后下生菜烫 1 min 打入鸡蛋，低钠出锅。',
+    ],
+    freshGroceryList: [
+      { id: 'fc_d4_beef', name: '鲜瘦牛肉片', qty: '120g', tag: '午餐红肉', category: 'fresh' },
+      { id: 'fc_d4_shrimp', name: '鲜青虾仁', qty: '150g', tag: '晚餐高蛋白', category: 'fresh' },
+      { id: 'fc_d4_melon', name: '去皮冬瓜 + 海带结', qty: '150g + 40g', tag: '暖汤/碘', category: 'fresh' },
+      { id: 'fc_d4_lettuce', name: '小象生菜', qty: '300g', tag: '深绿叶菜', category: 'fresh' },
+      { id: 'fc_d4_egg', name: '鲜鸡蛋', qty: '1枚', tag: '暖汤', category: 'fresh' },
+    ],
+  },
+  {
+    dayIndex: 5,
+    code: 'D5',
+    isTrainingDay: false,
+    dayTypeLabel: '休息日 · 低碳现煮恢复（~1960 kcal）',
+    targetKcal: 1960,
+    targetProteinG: 145,
+    waterMl: 450,
+    prepTimeMin: 15,
+    lunchItems: [
+      '鲜鸡胸肉 130g + 嫩豆腐 120g',
+      '冷卡荞麦面 1 包（60g · 休息日减半）',
+      '鲜油麦菜 150g',
+    ],
+    dinnerItems: [
+      '鲜虾仁 140g + 紫菜蛋花汤（鸡蛋 1 个 + 紫菜 5g）',
+      '冷卡荞麦面 1 包（60g · 休息日减半）',
+      '鲜油麦菜 150g（全天共 300g，早餐吐司减为 1 片）',
+    ],
+    cookingSteps: [
+      '休息日严格控制主食单份（早餐 1 片吐司、午晚各 1 包荞麦面），电煮锅加 450mL 水烧开。',
+      '分批下鲜鸡胸片或鲜虾仁煮 4 min（生筷沸水烫 60s 灭菌）。',
+      '加入嫩豆腐 120g / 紫菜蛋花与油麦菜煮 3 min 即可暖胃出锅。',
+    ],
+    freshGroceryList: [
+      { id: 'fc_d5_chicken', name: '鲜鸡胸肉', qty: '130g', tag: '午餐鲜肉', category: 'fresh' },
+      { id: 'fc_d5_shrimp', name: '鲜青虾仁', qty: '140g', tag: '晚餐高蛋白', category: 'fresh' },
+      { id: 'fc_d5_veg', name: '鲜嫩油麦菜', qty: '300g', tag: '深绿叶菜', category: 'fresh' },
+      { id: 'fc_d5_tofu', name: '嫩豆腐 + 鲜鸡蛋 + 紫菜', qty: '120g + 1枚 + 5g', tag: '暖汤/碘', category: 'fresh' },
+    ],
+  },
+  {
+    dayIndex: 6,
+    code: 'D6',
+    isTrainingDay: true,
+    dayTypeLabel: '训练日 · 推日（鲜鲈鱼日 #2）',
+    targetKcal: 2340,
+    targetProteinG: 148,
+    waterMl: 500,
+    prepTimeMin: 18,
+    lunchItems: [
+      '鲜鲈鱼片 140g（低汞 EPA/DHA，严禁金枪鱼）+ 豆腐 100g',
+      '冷卡荞麦面 2 包（120g）',
+      '鲜芥兰 150g',
+    ],
+    dinnerItems: [
+      '鲜瘦牛肉片 120g（随餐服维 C 100mg）',
+      '冷卡荞麦面 2 包（120g）',
+      '鲜芥兰 150g（全天共 300g）',
+    ],
+    cookingSteps: [
+      '电煮锅加 500mL 水放 3 片姜烧开，转中低火下鲜鲈鱼片 140g 煮 6 min（不剧烈翻动）。',
+      '生筷沸水烫 60s 灭菌或换熟筷；下嫩豆腐 100g 与芥兰煮 3 min。',
+      '晚餐同理：水开分批下瘦牛肉片煮 4 min 撇沫，配荞麦面与芥兰出锅。',
+    ],
+    freshGroceryList: [
+      { id: 'fc_d6_bass', name: '鲜去骨鲈鱼片（低汞 EPA/DHA · 无金枪鱼）', qty: '140g', tag: '午餐鱼日 #2', category: 'fresh' },
+      { id: 'fc_d6_beef', name: '鲜瘦牛肉片', qty: '120g', tag: '晚餐红肉+维C', category: 'fresh' },
+      { id: 'fc_d6_veg', name: '鲜嫩芥兰', qty: '300g', tag: '深绿叶菜', category: 'fresh' },
+      { id: 'fc_d6_tofu', name: '嫩豆腐 + 老姜', qty: '100g + 少许', tag: '鱼汤配菜', category: 'fresh' },
+    ],
+  },
+  {
+    dayIndex: 7,
+    code: 'D7',
+    isTrainingDay: true,
+    dayTypeLabel: '训练日 · 拉日（现煮热锅）',
+    targetKcal: 2330,
+    targetProteinG: 147,
+    waterMl: 550,
+    prepTimeMin: 19,
+    lunchItems: [
+      '鲜去皮鸡腿肉 140g + 鲜菌菇 120g',
+      '冷卡荞麦面 2 包（120g）',
+      '高山娃娃菜 150g',
+    ],
+    dinnerItems: [
+      '鲜猪里脊片 120g + 嫩豆腐 150g',
+      '冷卡荞麦面 2 包（120g）',
+      '高山娃娃菜 150g（全天共 300g）',
+    ],
+    cookingSteps: [
+      '电煮锅加 550mL 水烧开，先下菌菇 120g 与分批鲜肉片煮 6 min 撇浮沫。',
+      '夹生肉筷子入沸水烫煮 >= 60s 灭菌或更换熟食筷。',
+      '放入嫩豆腐 150g、荞麦面与娃娃菜煮 4 min 焖熟，低盐暖锅出锅。',
+    ],
+    freshGroceryList: [
+      { id: 'fc_d7_chicken', name: '鲜去皮鸡腿肉', qty: '140g', tag: '午餐鲜肉', category: 'fresh' },
+      { id: 'fc_d7_pork', name: '鲜猪里脊片', qty: '120g', tag: '晚餐瘦肉', category: 'fresh' },
+      { id: 'fc_d7_mushroom', name: '鲜菌菇（白玉菇/蟹味菇）', qty: '120g', tag: '暖锅鲜底', category: 'fresh' },
+      { id: 'fc_d7_tofu', name: '内酯嫩豆腐', qty: '150g', tag: '蛋白配菜', category: 'fresh' },
+      { id: 'fc_d7_veg', name: '高山娃娃菜', qty: '300g', tag: '绿叶蔬菜', category: 'fresh' },
+    ],
+  },
+];
+
+export interface DayTrackPlanResult {
+  dayIndex: number;
+  code: string;
+  mode: NutritionTrackMode;
+  isTrainingDay: boolean;
+  dayTypeLabel: string;
+  prepTimeLabel: string;
+  targetKcal: number;
+  targetProteinG: number;
+  waterMl: number;
+  lunchItems: string[];
+  dinnerItems: string[];
+  cookingSteps: string[];
+  groceryList: FullShoppingEntry[];
+  safetyRules: string[];
+}
+
+/**
+ * 纯函数：按日期（1..7）与轨道（quick_warm | fresh_cook）返回严格隔离的食谱与独立采买清单
+ */
+export function getDayTrackPlan(
+  dayIndex: number,
+  mode: NutritionTrackMode
+): DayTrackPlanResult {
+  const safeDay = Math.min(7, Math.max(1, dayIndex));
+  if (mode === 'fresh_cook') {
+    const fc =
+      FRESH_COOK_7DAY_MENU.find((d) => d.dayIndex === safeDay) ??
+      FRESH_COOK_7DAY_MENU[0];
+    const commonStaples: FullShoppingEntry[] = [
+      {
+        id: `fc_${fc.code}_noodles`,
+        name: '冷卡 0 脂荞麦面',
+        qty: fc.isTrainingDay ? '4包 (240g)' : '2包 (120g)',
+        tag: fc.isTrainingDay ? '午2+晚2' : '休息日减半',
+        category: 'staple',
+      },
+      {
+        id: `fc_${fc.code}_toast_milk`,
+        name: '焙脆园吐司 + 完达山牛奶 + 可可亚麻籽',
+        qty: fc.isTrainingDay ? '2片 + 200mL' : '1片 + 200mL',
+        tag: '固定热早餐',
+        category: 'staple',
+      },
+      {
+        id: `fc_${fc.code}_sweetpotato`,
+        name: '炭时光蒸红薯条 + 补剂（D3/B族/维C/钙片）',
+        qty: '50g + 每日份',
+        tag: '加餐与补剂核对',
+        category: 'pantry',
+      },
+    ];
+    return {
+      dayIndex: fc.dayIndex,
+      code: fc.code,
+      mode: 'fresh_cook',
+      isTrainingDay: fc.isTrainingDay,
+      dayTypeLabel: fc.dayTypeLabel,
+      prepTimeLabel: `${fc.prepTimeMin} 分钟 · 小象买菜现煮`,
+      targetKcal: fc.targetKcal,
+      targetProteinG: fc.targetProteinG,
+      waterMl: fc.waterMl,
+      lunchItems: fc.lunchItems,
+      dinnerItems: fc.dinnerItems,
+      cookingSteps: fc.cookingSteps,
+      groceryList: [...fc.freshGroceryList, ...commonStaples],
+      safetyRules: DORM_HYGIENE_RULES,
+    };
+  }
+
+  const qk =
+    XIAOXIANG_7DAY_MENU.find((d) => d.dayIndex === safeDay) ??
+    XIAOXIANG_7DAY_MENU[0];
+  return {
+    dayIndex: qk.dayIndex,
+    code: qk.code,
+    mode: 'quick_warm',
+    isTrainingDay: qk.isTrainingDay,
+    dayTypeLabel: `${qk.dayTypeLabel}（即食快手）`,
+    prepTimeLabel: `${qk.cookingTimeMin} 分钟 · 免洗免切快手`,
+    targetKcal: qk.targetKcal,
+    targetProteinG: qk.targetProteinG,
+    waterMl: 450,
+    lunchItems: qk.isTrainingDay
+      ? DORM_FIXED_MEALS[1].itemsTrain
+      : DORM_FIXED_MEALS[1].itemsRest,
+    dinnerItems: qk.isTrainingDay
+      ? DORM_FIXED_MEALS[3].itemsTrain
+      : DORM_FIXED_MEALS[3].itemsRest,
+    cookingSteps: qk.cookingSteps,
+    groceryList: getDailyFullShoppingList(qk),
+    safetyRules: [
+      '即食快手版：电煮锅加 450mL 水沸腾焖 5–6 min，卤汁与汤底最多喝 1/3 控钠。',
+      '单次加水 <= 锅体 MAX 2/3 防溢出跳闸；绝对禁用金枪鱼。',
+    ],
+  };
+}
+
 function daysAgoIso(daysAgo: number, baseDate: Date = new Date()): string {
   const d = new Date(baseDate);
   d.setDate(d.getDate() - daysAgo);
@@ -484,7 +841,7 @@ function daysAgoIso(daysAgo: number, baseDate: Date = new Date()): string {
   return `${y}-${m}-${day}`;
 }
 
-export function createSeedAppState(referenceDate: Date = new Date()): AppStateV3 {
+export function createSeedAppState(referenceDate: Date = new Date()): AppStateV4 {
   const today = daysAgoIso(0, referenceDate);
 
   // Seed realistic 30-day body metrics (waist trending down from 82.0 -> 81.2 cm, weight stable ~74kg)
@@ -777,6 +1134,8 @@ export function createSeedAppState(referenceDate: Date = new Date()): AppStateV3
   nutritionLogs.push({
     date: today,
     isTrainingDay: true,
+    dayMode: 'quick_warm',
+    mealModes: {},
     proteinG: 145,
     caloriesKcal: 2280,
     carbsG: 245,
@@ -797,7 +1156,7 @@ export function createSeedAppState(referenceDate: Date = new Date()): AppStateV3
   });
 
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     userProfile: DEFAULT_USER_PROFILE,
     exercises: DEFAULT_EXERCISES,
     workouts,

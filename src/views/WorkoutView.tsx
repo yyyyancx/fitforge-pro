@@ -34,7 +34,7 @@ import {
 import {
   DAY_TYPE_LABELS,
   type ActiveSession,
-  type AppStateV3,
+  type AppStateV4,
   type DayType,
   type ExerciseDef,
   type PlanTemplateId,
@@ -43,7 +43,7 @@ import {
 } from '../types/schema';
 
 interface WorkoutViewProps {
-  state: AppStateV3;
+  state: AppStateV4;
   activeSession: ActiveSession | null;
   readiness: ReadinessResult;
   restRemainingSec: number;

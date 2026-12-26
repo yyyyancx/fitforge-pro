@@ -23,53 +23,62 @@ body,
   font-variant-numeric: tabular-nums;
 }
 
-/* ================= High-Transparency Floating Liquid Glass ================= */
+/* ================= High-Transparency Floating Liquid Glass (Patch A v3.1) ================= */
 .glass-card {
   position: relative;
   border-radius: 26px;
   background: linear-gradient(
     155deg,
-    rgba(255, 255, 255, 0.13) 0%,
-    rgba(255, 255, 255, 0.06) 52%,
+    rgba(255, 255, 255, 0.2) 0%,
+    rgba(255, 255, 255, 0.14) 55%,
     rgba(15, 23, 42, 0.22) 100%
   );
-  backdrop-filter: blur(20px) saturate(165%);
-  -webkit-backdrop-filter: blur(20px) saturate(165%);
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border-top: 1px solid rgba(255, 255, 255, 0.42);
+  border-left: 1px solid rgba(255, 255, 255, 0.42);
+  border-right: 1px solid rgba(125, 211, 252, 0.2);
+  border-bottom: 1px solid rgba(125, 211, 252, 0.2);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
-    0 22px 46px rgba(2, 6, 23, 0.54);
+    0 18px 42px -12px rgba(2, 6, 23, 0.72),
+    0 4px 12px rgba(2, 6, 23, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .glass-subcard {
   border-radius: 20px;
   background: linear-gradient(
     160deg,
-    rgba(255, 255, 255, 0.11) 0%,
-    rgba(255, 255, 255, 0.04) 100%
+    rgba(255, 255, 255, 0.16) 0%,
+    rgba(255, 255, 255, 0.1) 100%
   );
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-top: 1px solid rgba(255, 255, 255, 0.36);
+  border-left: 1px solid rgba(255, 255, 255, 0.32);
+  border-right: 1px solid rgba(125, 211, 252, 0.18);
+  border-bottom: 1px solid rgba(125, 211, 252, 0.18);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    0 12px 26px rgba(2, 6, 23, 0.38);
+    0 12px 28px -8px rgba(2, 6, 23, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .glass-pill {
   border-radius: 9999px;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.15) 0%,
-    rgba(255, 255, 255, 0.06) 100%
+    rgba(255, 255, 255, 0.19) 0%,
+    rgba(255, 255, 255, 0.12) 100%
   );
-  backdrop-filter: blur(16px) saturate(160%);
-  -webkit-backdrop-filter: blur(16px) saturate(160%);
-  border: 1px solid rgba(255, 255, 255, 0.26);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  border-top: 1px solid rgba(255, 255, 255, 0.4);
+  border-left: 1px solid rgba(255, 255, 255, 0.36);
+  border-right: 1px solid rgba(125, 211, 252, 0.2);
+  border-bottom: 1px solid rgba(125, 211, 252, 0.2);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.35),
-    0 8px 20px rgba(2, 6, 23, 0.34);
+    0 10px 22px -6px rgba(2, 6, 23, 0.48),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .cta-complete-set {
@@ -102,48 +111,63 @@ body,
     0 12px 26px rgba(2, 6, 23, 0.45);
 }
 
-/* Inset Floating Liquid Glass Capsule Bottom Nav */
+/* Strict Inset Floating Liquid Glass Capsule Bottom Nav (height: 60px, padding: 4px, overflow: hidden) */
 .glass-nav-capsule {
+  height: 60px;
+  padding: 4px;
+  overflow: hidden;
+  box-sizing: border-box;
   border-radius: 9999px;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.18) 0%,
     rgba(15, 23, 42, 0.42) 100%
   );
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border-top: 1px solid rgba(255, 255, 255, 0.42);
+  border-left: 1px solid rgba(255, 255, 255, 0.42);
+  border-right: 1px solid rgba(125, 211, 252, 0.22);
+  border-bottom: 1px solid rgba(125, 211, 252, 0.22);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.38),
-    0 20px 44px rgba(2, 6, 23, 0.62);
+    0 18px 42px -12px rgba(2, 6, 23, 0.72),
+    0 4px 12px rgba(2, 6, 23, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
 }
 
 .glass-nav-active {
+  height: 100%;
+  box-sizing: border-box;
   border-radius: 9999px;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.28) 0%,
-    rgba(255, 255, 255, 0.12) 100%
+    rgba(255, 255, 255, 0.3) 0%,
+    rgba(255, 255, 255, 0.14) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48);
 }
 
 .glass-search-orb {
-  width: 58px;
-  height: 58px;
+  width: 60px;
+  height: 60px;
+  box-sizing: border-box;
   border-radius: 9999px;
   background: linear-gradient(
     160deg,
-    rgba(255, 255, 255, 0.18) 0%,
+    rgba(255, 255, 255, 0.2) 0%,
     rgba(15, 23, 42, 0.45) 100%
   );
-  backdrop-filter: blur(26px) saturate(180%);
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.32);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border-top: 1px solid rgba(255, 255, 255, 0.42);
+  border-left: 1px solid rgba(255, 255, 255, 0.42);
+  border-right: 1px solid rgba(125, 211, 252, 0.24);
+  border-bottom: 1px solid rgba(125, 211, 252, 0.24);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    0 18px 40px rgba(2, 6, 23, 0.6);
+    0 18px 42px -12px rgba(2, 6, 23, 0.72),
+    0 4px 12px rgba(2, 6, 23, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.38);
 }
 
 .glass-search-orb-active {
@@ -153,6 +177,25 @@ body,
     inset 0 1px 0 rgba(255, 255, 255, 0.55),
     0 0 26px rgba(56, 189, 248, 0.48),
     0 16px 36px rgba(2, 6, 23, 0.58);
+}
+
+/* Accessibility: Reduced Transparency Fallback (Patch A §4) */
+@media (prefers-reduced-transparency: reduce) {
+  .glass-card,
+  .glass-subcard,
+  .glass-pill,
+  .glass-nav-capsule,
+  .glass-search-orb {
+    background: rgba(15, 23, 42, 0.94) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border: 1.5px solid rgba(248, 250, 252, 0.42) !important;
+  }
+
+  .glass-nav-active {
+    background: rgba(56, 189, 248, 0.28) !important;
+    border-color: #38bdf8 !important;
+  }
 }
 
 /* Custom glowing range slider matching Screen 05 */

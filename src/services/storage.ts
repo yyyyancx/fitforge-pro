@@ -1,8 +1,14 @@
 import { createSeedAppState } from '../data/nutrition';
-import { migrateFromV2ToV3, validateAppStateV3 } from '../engine/algorithms';
-import type { ActiveSession, AppStateV3, ExportEnvelopeV3 } from '../types/schema';
+import {
+  migrateFromV2ToV3,
+  migrateFromV3ToV4,
+  validateAppStateV3,
+  validateAppStateV4,
+} from '../engine/algorithms';
+import type { ActiveSession, AppStateV4, ExportEnvelopeV4 } from '../types/schema';
 
-export const STORAGE_STATE_KEY = 'fitforge_state_v3';
+export const STORAGE_STATE_KEY = 'fitforge_state_v4';
+export const LEGACY_STORAGE_STATE_KEY_V3 = 'fitforge_state_v3';
 export const ACTIVE_SESSION_KEY = 'fitforge_active_session_v3';
 const IDB_NAME = 'fitforge_pro_v3_db';
 const IDB_STORE = 'kv_store';
@@ -72,9 +78,9 @@ async function idbDelete(key: string): Promise<void> {
 }
 
 /**
- * 双层持久化写入（localStorage + IndexedDB）
+ * 双层持久化写入（localStorage + IndexedDB，schemaVersion: 4）
  */
-export async function saveAppState(state: AppStateV3): Promise<void> {
+export async function saveAppState(state: AppStateV4): Promise<void> {
   try {
     localStorage.setItem(STORAGE_STATE_KEY, JSON.stringify(state));
   } catch {
@@ -116,39 +122,58 @@ export async function loadActiveSessionSnapshot(): Promise<ActiveSession | null>
   return idbGet<ActiveSession>(ACTIVE_SESSION_KEY);
 }
 
+function upgradeRawRecordToV4(parsed: Record<string, unknown> | null): AppStateV4 | null {
+  if (!parsed) return null;
+  if (parsed.schemaVersion === 4 && validateAppStateV4(parsed).valid) {
+    return parsed as unknown as AppStateV4;
+  }
+  if (parsed.schemaVersion === 3 && validateAppStateV3(parsed).valid) {
+    return migrateFromV3ToV4(parsed);
+  }
+  if (parsed.schemaVersion === 2) {
+    return migrateFromV3ToV4(migrateFromV2ToV3(parsed));
+  }
+  return null;
+}
+
 export async function loadAppState(): Promise<{
-  state: AppStateV3;
+  state: AppStateV4;
   recoveredSession: ActiveSession | null;
 }> {
-  let loaded: AppStateV3 | null = null;
+  let loaded: AppStateV4 | null = null;
+  let migrated = false;
 
-  try {
-    const raw = localStorage.getItem(STORAGE_STATE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed.schemaVersion === 3 && validateAppStateV3(parsed).valid) {
-        loaded = parsed as unknown as AppStateV3;
-      } else if (parsed.schemaVersion === 2) {
-        loaded = migrateFromV2ToV3(parsed);
+  for (const key of [STORAGE_STATE_KEY, LEGACY_STORAGE_STATE_KEY_V3]) {
+    if (loaded) break;
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const up = upgradeRawRecordToV4(parsed);
+        if (up) {
+          loaded = up;
+          if (parsed.schemaVersion !== 4) migrated = true;
+        }
       }
+    } catch {
+      // ignore and try next source
     }
-  } catch {
-    // ignore and try IDB
   }
 
-  if (!loaded) {
-    const idbData = await idbGet<Record<string, unknown>>(STORAGE_STATE_KEY);
-    if (idbData) {
-      if (idbData.schemaVersion === 3 && validateAppStateV3(idbData).valid) {
-        loaded = idbData as unknown as AppStateV3;
-      } else if (idbData.schemaVersion === 2) {
-        loaded = migrateFromV2ToV3(idbData);
-      }
+  for (const key of [STORAGE_STATE_KEY, LEGACY_STORAGE_STATE_KEY_V3]) {
+    if (loaded) break;
+    const idbData = await idbGet<Record<string, unknown>>(key);
+    const up = upgradeRawRecordToV4(idbData);
+    if (up) {
+      loaded = up;
+      if (idbData?.schemaVersion !== 4) migrated = true;
     }
   }
 
   if (!loaded) {
     loaded = createSeedAppState();
+    await saveAppState(loaded);
+  } else if (migrated) {
     await saveAppState(loaded);
   }
 
@@ -240,11 +265,11 @@ export async function sha256Hex(text: string): Promise<string> {
   return sha256Fallback(text);
 }
 
-export async function buildExportJson(state: AppStateV3): Promise<string> {
+export async function buildExportJson(state: AppStateV4): Promise<string> {
   const payloadStr = JSON.stringify(state);
   const sha256 = await sha256Hex(payloadStr);
-  const envelope: ExportEnvelopeV3 = {
-    schemaVersion: 3,
+  const envelope: ExportEnvelopeV4 = {
+    schemaVersion: 4,
     exportedAt: new Date().toISOString(),
     sha256,
     payload: state,
@@ -252,7 +277,7 @@ export async function buildExportJson(state: AppStateV3): Promise<string> {
   return JSON.stringify(envelope, null, 2);
 }
 
-export function buildWorkoutsCsv(state: AppStateV3): string {
+export function buildWorkoutsCsv(state: AppStateV4): string {
   const header = 'date,dayType,readiness,exerciseId,setNumber,type,weightKg,addedLoadKg,reps,rir,completed';
   const rows: string[] = [header];
   for (const w of state.workouts) {
@@ -279,15 +304,16 @@ export function buildWorkoutsCsv(state: AppStateV3): string {
   return '\uFEFF' + rows.join('\n');
 }
 
-export function buildNutritionCsv(state: AppStateV3): string {
+export function buildNutritionCsv(state: AppStateV4): string {
   const header =
-    'date,isTrainingDay,proteinG,caloriesKcal,leafyGreensG,fishServing,calciumSeparated,vitCWithBeef,iodineSource,sodiumControlled,steps,sleepHours';
+    'date,isTrainingDay,dayMode,proteinG,caloriesKcal,leafyGreensG,fishServing,calciumSeparated,vitCWithBeef,iodineSource,sodiumControlled,steps,sleepHours';
   const rows: string[] = [header];
   for (const n of state.nutritionLogs) {
     rows.push(
       [
         n.date,
         n.isTrainingDay,
+        n.dayMode ?? 'quick_warm',
         n.proteinG,
         n.caloriesKcal,
         n.leafyGreensG,
@@ -307,9 +333,9 @@ export function buildNutritionCsv(state: AppStateV3): string {
 export interface ImportDiffPreview {
   valid: boolean;
   errors: string[];
-  migratedFromV2: boolean;
+  migratedFromLegacy: boolean;
   checksumVerified: boolean | null;
-  candidateState?: AppStateV3;
+  candidateState?: AppStateV4;
   summary?: {
     workoutsCount: number;
     workoutsDelta: number;
@@ -322,7 +348,7 @@ export interface ImportDiffPreview {
 
 export async function parseAndDiffImport(
   rawJson: string,
-  currentState: AppStateV3
+  currentState: AppStateV4
 ): Promise<ImportDiffPreview> {
   try {
     const parsed = JSON.parse(rawJson) as Record<string, unknown>;
@@ -338,35 +364,47 @@ export async function parseAndDiffImport(
           return {
             valid: false,
             errors: ['SHA-256 校验和不匹配，备份文件可能已被篡改或损坏'],
-            migratedFromV2: false,
+            migratedFromLegacy: false,
             checksumVerified: false,
           };
         }
       }
     }
 
-    let migratedFromV2 = false;
-    let candidate: AppStateV3;
+    let migratedFromLegacy = false;
+    let candidate: AppStateV4;
     if (payload.schemaVersion === 2) {
-      candidate = migrateFromV2ToV3(payload);
-      migratedFromV2 = true;
-    } else {
-      const check = validateAppStateV3(payload);
-      if (!check.valid) {
+      candidate = migrateFromV3ToV4(migrateFromV2ToV3(payload));
+      migratedFromLegacy = true;
+    } else if (payload.schemaVersion === 3) {
+      const checkV3 = validateAppStateV3(payload);
+      if (!checkV3.valid) {
         return {
           valid: false,
-          errors: check.errors,
-          migratedFromV2: false,
+          errors: checkV3.errors,
+          migratedFromLegacy: false,
           checksumVerified,
         };
       }
-      candidate = payload as unknown as AppStateV3;
+      candidate = migrateFromV3ToV4(payload);
+      migratedFromLegacy = true;
+    } else {
+      const checkV4 = validateAppStateV4(payload);
+      if (!checkV4.valid) {
+        return {
+          valid: false,
+          errors: checkV4.errors,
+          migratedFromLegacy: false,
+          checksumVerified,
+        };
+      }
+      candidate = payload as unknown as AppStateV4;
     }
 
     return {
       valid: true,
       errors: [],
-      migratedFromV2,
+      migratedFromLegacy,
       checksumVerified,
       candidateState: candidate,
       summary: {
@@ -382,7 +420,7 @@ export async function parseAndDiffImport(
     return {
       valid: false,
       errors: [`JSON 解析失败: ${err instanceof Error ? err.message : String(err)}`],
-      migratedFromV2: false,
+      migratedFromLegacy: false,
       checksumVerified: null,
     };
   }

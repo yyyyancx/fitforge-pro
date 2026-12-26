@@ -21,14 +21,14 @@ import {
   JOINT_LABELS_ZH,
   MUSCLE_GROUP_LANDMARKS,
   MUSCLE_METADATA,
-  type AppStateV3,
+  type AppStateV4,
   type DayType,
   type ExerciseDef,
   type MuscleId,
 } from '../types/schema';
 
 interface ExercisesViewProps {
-  state: AppStateV3;
+  state: AppStateV4;
   selectedExerciseId: string | null;
   muscleFilter: MuscleId | null;
   onSelectExercise: (id: string | null) => void;

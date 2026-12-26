@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_EXERCISES, SUBSTITUTION_CATALOG } from '../../data/exercises';
+import { DORM_HYGIENE_RULES, getDayTrackPlan } from '../../data/nutrition';
 import type { WorkoutLog } from '../../types/schema';
 import {
   autoregulateNextSet,
@@ -13,8 +14,10 @@ import {
   computeReadiness,
   evaluateDeloadTriggers,
   migrateFromV2ToV3,
+  migrateFromV3ToV4,
   roundToStep,
   validateAppStateV3,
+  validateAppStateV4,
 } from '../algorithms';
 
 const bench = DEFAULT_EXERCISES.find((e) => e.id === 'barbell_bench_press')!;
@@ -401,3 +404,142 @@ describe('FitForge Pro v3.0 — 附加核心算法与数据迁移单测', () => 
     expect(heavier.kcalDelta).toBe(-100);
   });
 });
+
+describe('FitForge Pro v3.1 Patch B — Schema v3→v4 无损迁移与双轨食谱验收', () => {
+  it('migrateFromV3ToV4（无损升级补齐 schemaVersion=4、defaultNutritionMode 与 dayMode，完整保留训练/体测/自定义视频链接）', () => {
+    const legacyV3 = {
+      schemaVersion: 3,
+      userProfile: {
+        weightKg: 74,
+        heightCm: 178,
+        age: 21,
+        goal: '30d_recomp',
+        cyclePattern: '4_on_1_off',
+        proteinTargetG: [143, 149],
+        trainKcalRange: [2280, 2380],
+        restKcalTarget: 1960,
+        dietaryRestrictions: ['no_tuna'],
+        cookingEquipment: ['dorm_low_power_electric_pot'],
+        theme: 'liquid_glass',
+        plateInventoryKg: [20, 15, 10, 5, 2.5, 1.25],
+        barbellWeightKg: 20,
+      },
+      exercises: DEFAULT_EXERCISES.map((ex, idx) =>
+        idx === 0 ? { ...ex, customVideoUrl: 'https://www.bilibili.com/video/BV1testCustom' } : ex
+      ),
+      workouts: [
+        {
+          sessionId: 'w_keep_1',
+          date: '2026-12-24',
+          dayType: 'push',
+          startedAt: '2026-12-24T10:00:00Z',
+          completedAt: '2026-12-24T11:00:00Z',
+          readinessStatus: 'GREEN',
+          totalVolumeKg: 3120,
+          prCount: 1,
+          exerciseLogs: [
+            {
+              exerciseId: 'barbell_bench_press',
+              sets: [{ setNumber: 1, type: 'working', weightKg: 80, reps: 8, rir: 2, completed: true }],
+            },
+          ],
+        },
+      ],
+      nutritionLogs: [
+        {
+          date: '2026-12-24',
+          isTrainingDay: true,
+          proteinG: 146,
+          caloriesKcal: 2330,
+          leafyGreensG: 300,
+          fishServing: true,
+          calciumSeparated: true,
+          vitCWithBeef: true,
+          iodineSource: true,
+          sodiumControlled: true,
+          steps: 9200,
+          sleepHours: 7.8,
+        },
+      ],
+      bodyMetrics: [{ date: '2026-12-24', weightKg: 73.8, waistCm: 81.1 }],
+      activeSession: {
+        sessionId: 'active_1',
+        dayType: 'pull',
+        startedAt: '2026-12-25T09:00:00Z',
+        restEndTimestamp: 1766655000000,
+        exerciseLogs: [],
+      },
+    };
+
+    const migrated = migrateFromV3ToV4(legacyV3);
+    expect(migrated.schemaVersion).toBe(4);
+    expect(migrated.userProfile.defaultNutritionMode).toBe('quick_warm');
+    expect(migrated.nutritionLogs[0].dayMode).toBe('quick_warm');
+    expect(migrated.workouts).toHaveLength(1);
+    expect(migrated.workouts[0].sessionId).toBe('w_keep_1');
+    expect(migrated.bodyMetrics).toHaveLength(1);
+    expect(migrated.bodyMetrics[0].waistCm).toBe(81.1);
+    expect(migrated.exercises[0].customVideoUrl).toBe('https://www.bilibili.com/video/BV1testCustom');
+    expect(migrated.activeSession?.restEndTimestamp).toBe(1766655000000);
+    expect(validateAppStateV4(migrated).valid).toBe(true);
+  });
+
+  it('D3 双轨切换（quick_warm → fresh_cook）：购物清单完全独立切换为鲜三文鱼/菌菇/菠菜，零金枪鱼且等宏量', () => {
+    const quickD3 = getDayTrackPlan(3, 'quick_warm');
+    const freshD3 = getDayTrackPlan(3, 'fresh_cook');
+
+    expect(quickD3.mode).toBe('quick_warm');
+    expect(freshD3.mode).toBe('fresh_cook');
+    expect(freshD3.groceryList).not.toEqual(quickD3.groceryList);
+
+    const freshGroceryNames = freshD3.groceryList.map((item) => item.name);
+    const freshGroceryText = freshGroceryNames.join(' ');
+    expect(freshGroceryText).toContain('三文鱼');
+    expect(freshGroceryText).toContain('菌菇');
+    expect(freshGroceryText).toContain('菠菜');
+
+    const stripNote = (s: string) => s.replace(/[（(][^）)]*[）)]/g, '');
+    expect(freshGroceryNames.every((n) => !stripNote(n).includes('金枪鱼'))).toBe(true);
+    expect(quickD3.groceryList.every((i) => !stripNote(i.name).includes('金枪鱼'))).toBe(true);
+
+    expect(quickD3.targetProteinG).toBeGreaterThanOrEqual(143);
+    expect(quickD3.targetProteinG).toBeLessThanOrEqual(149);
+    expect(freshD3.targetProteinG).toBeGreaterThanOrEqual(143);
+    expect(freshD3.targetProteinG).toBeLessThanOrEqual(149);
+    expect(quickD3.targetKcal).toBeGreaterThanOrEqual(2280);
+    expect(quickD3.targetKcal).toBeLessThanOrEqual(2380);
+    expect(freshD3.targetKcal).toBeGreaterThanOrEqual(2280);
+    expect(freshD3.targetKcal).toBeLessThanOrEqual(2380);
+    expect(DORM_HYGIENE_RULES.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('D5 休息日双轨热量均为 ~1960 kcal 且 7 天双轨全零金枪鱼食材', () => {
+    const quickD5 = getDayTrackPlan(5, 'quick_warm');
+    const freshD5 = getDayTrackPlan(5, 'fresh_cook');
+
+    expect(quickD5.isTrainingDay).toBe(false);
+    expect(freshD5.isTrainingDay).toBe(false);
+    expect(quickD5.targetKcal).toBeGreaterThanOrEqual(1900);
+    expect(quickD5.targetKcal).toBeLessThanOrEqual(2020);
+    expect(freshD5.targetKcal).toBeGreaterThanOrEqual(1900);
+    expect(freshD5.targetKcal).toBeLessThanOrEqual(2020);
+    expect(quickD5.targetProteinG).toBeGreaterThanOrEqual(143);
+    expect(quickD5.targetProteinG).toBeLessThanOrEqual(149);
+    expect(freshD5.targetProteinG).toBeGreaterThanOrEqual(143);
+    expect(freshD5.targetProteinG).toBeLessThanOrEqual(149);
+
+    const stripNote = (s: string) => s.replace(/[（(][^）)]*[）)]/g, '');
+    for (let day = 1; day <= 7; day++) {
+      for (const mode of ['quick_warm', 'fresh_cook'] as const) {
+        const plan = getDayTrackPlan(day, mode);
+        const allItems = [
+          ...plan.lunchItems,
+          ...plan.dinnerItems,
+          ...plan.groceryList.map((g) => g.name),
+        ];
+        expect(allItems.every((s) => !stripNote(s).includes('金枪鱼'))).toBe(true);
+      }
+    }
+  });
+});
+

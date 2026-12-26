@@ -37,12 +37,12 @@ import {
   parseAndDiffImport,
   type ImportDiffPreview,
 } from '../services/storage';
-import type { AppSettings, AppStateV3, UserProfile } from '../types/schema';
+import type { AppSettings, AppStateV4, UserProfile } from '../types/schema';
 
 interface ProgressViewProps {
-  state: AppStateV3;
+  state: AppStateV4;
   onAddWaistMetric: (waistCm: number, weightKg?: number) => void;
-  onImportState: (newState: AppStateV3) => void;
+  onImportState: (newState: AppStateV4) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onNotify: (msg: string) => void;
@@ -778,8 +778,8 @@ export const ProgressView: React.FC<ProgressViewProps> = ({
                   <div className="space-y-2">
                     <div className="flex items-center gap-1.5 font-bold text-emerald-300">
                       <ShieldCheck className="h-4 w-4" />
-                      Schema v3 校验通过
-                      {importPreview.migratedFromV2 && '（已自动执行 v2→v3 无损迁移）'}
+                      Schema v4 校验通过
+                      {importPreview.migratedFromLegacy && '（已自动执行旧版本→v4 无损迁移）'}
                     </div>
                     <div className="tabular-nums text-slate-200">
                       训练记录：{importPreview.summary.workoutsCount} 条（Δ{' '}

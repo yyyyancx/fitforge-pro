@@ -13,14 +13,14 @@ import { computeReadiness } from '../engine/algorithms';
 import {
   JOINT_LABELS_ZH,
   MUSCLE_METADATA,
-  type AppStateV3,
+  type AppStateV4,
   type JointId,
   type ReadinessInput,
   type ReadinessResult,
 } from '../types/schema';
 
 interface SearchDiagnoseViewProps {
-  state: AppStateV3;
+  state: AppStateV4;
   readinessInput: ReadinessInput;
   onChangeReadinessInput: (next: ReadinessInput) => void;
   onApplyReadinessAndStart: (result: ReadinessResult, compact3Mode?: boolean) => void;

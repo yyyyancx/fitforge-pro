@@ -27,11 +27,13 @@ export async function configureStatusBar(mode: 'liquid_glass' | 'light_high_cont
   if (!isNativeAndroid()) return;
   try {
     if (mode === 'light_high_contrast') {
+      await StatusBar.setOverlaysWebView({ overlay: false });
       await StatusBar.setStyle({ style: Style.Light });
       await StatusBar.setBackgroundColor({ color: '#FFFFFF' });
     } else {
+      await StatusBar.setOverlaysWebView({ overlay: true });
       await StatusBar.setStyle({ style: Style.Dark });
-      await StatusBar.setBackgroundColor({ color: '#060916' });
+      await StatusBar.setBackgroundColor({ color: '#060913' });
     }
   } catch {
     // ignore in unsupported webview

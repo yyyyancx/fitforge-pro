@@ -61,6 +61,10 @@ export type DayType = 'push' | 'pull' | 'legs' | 'upper';
 
 export type ReadinessStatus = 'REST_SHIFT' | 'RED' | 'YELLOW' | 'GREEN';
 
+export type NutritionTrackMode = 'quick_warm' | 'fresh_cook';
+
+export type MealSlotId = 'breakfast' | 'lunch' | 'preworkout' | 'dinner';
+
 export interface UserProfile {
   weightKg: number;
   cycleMode: '4on_1off';
@@ -71,6 +75,7 @@ export interface UserProfile {
   dormMode: true;
   bannedFoods: string[];
   ownedSupplements: string[];
+  defaultNutritionMode: NutritionTrackMode;
 }
 
 export interface VideoTutorial {
@@ -204,6 +209,8 @@ export interface CustomFoodItem {
 export interface NutritionDayLog {
   date: string; // YYYY-MM-DD
   isTrainingDay: boolean;
+  dayMode?: NutritionTrackMode;
+  mealModes?: Partial<Record<MealSlotId, NutritionTrackMode>>;
   proteinG: number;
   caloriesKcal: number;
   carbsG?: number;
@@ -263,11 +270,31 @@ export interface AppStateV3 {
   settings: AppSettings;
 }
 
+export interface AppStateV4 {
+  schemaVersion: 4;
+  userProfile: UserProfile;
+  exercises: ExerciseDef[];
+  workouts: WorkoutLog[];
+  activeSession: ActiveSession | null;
+  nutritionLogs: NutritionDayLog[];
+  bodyMetrics: BodyMetricEntry[];
+  settings: AppSettings;
+}
+
+export type AppState = AppStateV4;
+
 export interface ExportEnvelopeV3 {
   schemaVersion: 3;
   exportedAt: string;
   sha256: string;
   payload: AppStateV3;
+}
+
+export interface ExportEnvelopeV4 {
+  schemaVersion: 4;
+  exportedAt: string;
+  sha256: string;
+  payload: AppStateV4;
 }
 
 export const MUSCLE_METADATA: Record<
