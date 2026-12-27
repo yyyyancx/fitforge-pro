@@ -1,11 +1,19 @@
+import { LOCKED_4ON_1OFF_PLAN } from '../data/activePlan';
 import { createSeedAppState } from '../data/nutrition';
 import {
+  applyTrainingPlanReset,
   migrateFromV2ToV3,
   migrateFromV3ToV4,
   validateAppStateV3,
   validateAppStateV4,
+  validateTrainingPlanSafety,
 } from '../engine/algorithms';
-import type { ActiveSession, AppStateV4, ExportEnvelopeV4 } from '../types/schema';
+import type {
+  ActiveSession,
+  ActiveTrainingPlan,
+  AppStateV4,
+  ExportEnvelopeV4,
+} from '../types/schema';
 
 export const STORAGE_STATE_KEY = 'fitforge_state_v4';
 export const LEGACY_STORAGE_STATE_KEY_V3 = 'fitforge_state_v3';
@@ -173,8 +181,14 @@ export async function loadAppState(): Promise<{
   if (!loaded) {
     loaded = createSeedAppState();
     await saveAppState(loaded);
-  } else if (migrated) {
-    await saveAppState(loaded);
+  } else {
+    if (!loaded.activeTrainingPlan) {
+      loaded = applyTrainingPlanReset(loaded, LOCKED_4ON_1OFF_PLAN);
+      migrated = true;
+    }
+    if (migrated) {
+      await saveAppState(loaded);
+    }
   }
 
   const snapshot = await loadActiveSessionSnapshot();
@@ -369,6 +383,35 @@ export async function parseAndDiffImport(
           };
         }
       }
+    }
+
+    if (payload.payloadType === 'active_training_plan_reset') {
+      const planCandidate = payload as unknown as ActiveTrainingPlan;
+      const safety = validateTrainingPlanSafety(planCandidate);
+      if (!safety.valid) {
+        return {
+          valid: false,
+          errors: safety.errors,
+          migratedFromLegacy: false,
+          checksumVerified,
+        };
+      }
+      const candidate = applyTrainingPlanReset(currentState, planCandidate);
+      return {
+        valid: true,
+        errors: [],
+        migratedFromLegacy: false,
+        checksumVerified,
+        candidateState: candidate,
+        summary: {
+          workoutsCount: candidate.workouts.length,
+          workoutsDelta: 0,
+          nutritionCount: candidate.nutritionLogs.length,
+          nutritionDelta: 0,
+          metricsCount: candidate.bodyMetrics.length,
+          metricsDelta: 0,
+        },
+      };
     }
 
     let migratedFromLegacy = false;

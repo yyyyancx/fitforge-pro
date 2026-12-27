@@ -419,7 +419,9 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
   return (
     <div className="space-y-4 pb-36">
       <header className="pt-1">
-        <span className="text-xs font-medium text-cyan-200/80">FitForge Pro · 22 个离线动作库</span>
+        <span className="text-xs font-medium text-cyan-200/80">
+          FitForge Pro · {state.exercises.length} 个离线动作库
+        </span>
         <h1 className="mt-0.5 text-[26px] font-bold text-white">动作教学与解剖</h1>
         <p className="mt-1 text-xs text-slate-300">
           点击任意动作查看高清写实双视图解剖高亮、3 步关键帧图解与关节平替
@@ -427,23 +429,27 @@ export const ExercisesView: React.FC<ExercisesViewProps> = ({
       </header>
 
       <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-        {(['all', 'push', 'pull', 'legs', 'upper'] as const).map((tab) => {
-          const active = dayFilter === tab;
-          const label =
-            tab === 'all' ? '全部 (22)' : DAY_TYPE_LABELS[tab].full.replace(/^Day \d /, '');
-          return (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => setDayFilter(tab)}
-              className={`min-h-[40px] shrink-0 rounded-full px-4 text-xs font-semibold transition ${
-                active ? 'glass-nav-active text-white' : 'glass-pill text-slate-300'
-              }`}
-            >
-              {label}
-            </button>
-          );
-        })}
+        {(['all', ...Array.from(new Set(state.exercises.map((e) => e.dayType)))] as const).map(
+          (tab) => {
+            const active = dayFilter === tab;
+            const label =
+              tab === 'all'
+                ? `全部 (${state.exercises.length})`
+                : `${DAY_TYPE_LABELS[tab].short}日`;
+            return (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setDayFilter(tab)}
+                className={`min-h-[40px] shrink-0 rounded-full px-4 text-xs font-semibold transition ${
+                  active ? 'glass-nav-active text-white' : 'glass-pill text-slate-300'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          }
+        )}
       </div>
 
       {muscleFilter && (

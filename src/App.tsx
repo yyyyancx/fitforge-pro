@@ -2,10 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RotateCcw, Sparkles } from 'lucide-react';
 import { AuroraBackground } from './components/AuroraBackground';
 import { BottomNav, type NavTab } from './components/BottomNav';
+import { LOCKED_4ON_1OFF_PLAN } from './data/activePlan';
+import { DEFAULT_EXERCISES } from './data/exercises';
 import { createSeedAppState } from './data/nutrition';
 import {
+  applyTrainingPlanReset,
   calcE1RM,
   calcNextPrescription,
+  calcTopBackoffPrescription,
   computeReadiness,
 } from './engine/algorithms';
 import {
@@ -40,9 +44,12 @@ import { SearchDiagnoseView } from './views/SearchDiagnoseView';
 import { WorkoutView } from './views/WorkoutView';
 
 const NEXT_DAY_MAP: Record<DayType, DayType> = {
+  back: 'chest',
+  chest: 'legs',
+  legs: 'shoulders_arms',
+  shoulders_arms: 'back',
   push: 'pull',
   pull: 'legs',
-  legs: 'upper',
   upper: 'push',
 };
 
@@ -191,6 +198,26 @@ export const App: React.FC = () => {
         const swapId = rd.recommendedSwaps[ex.id];
         const effectiveEx =
           (swapId ? state.exercises.find((e) => e.id === swapId) : null) ?? ex;
+        if (effectiveEx.progressionType === 'top_backoff') {
+          const tb = calcTopBackoffPrescription({
+            exercise: effectiveEx,
+            workouts: state.workouts,
+            barWeightKg: state.settings.barWeightKg,
+          });
+          const totalSets = Math.max(2, effectiveEx.baseSets + rd.setsAdjustment);
+          return {
+            exerciseId: effectiveEx.id,
+            substitutedFromId: effectiveEx.id !== ex.id ? ex.id : undefined,
+            sets: Array.from({ length: totalSets }, (_, idx) => ({
+              setNumber: idx + 1,
+              type: 'working' as const,
+              weightKg: idx === 0 ? tb.topSetWeightKg : tb.backOffWeightKg,
+              reps: idx === 0 ? tb.topSetReps : tb.backOffReps,
+              rir: Math.max(0, Math.min(4, effectiveEx.targetRir + rd.rirAdjustment)),
+              completed: false,
+            })),
+          };
+        }
         const presc = calcNextPrescription({
           exercise: effectiveEx,
           workouts: state.workouts,
@@ -535,8 +562,33 @@ export const App: React.FC = () => {
             onOpenNutrition={() => setActiveTab('nutrition')}
             onResetRestTimer={handleResetRestTimer}
             onSelectPlanTemplate={(tpl) => {
-              handleUpdateSettings({ planTemplate: tpl });
-              showToast('已切换训练计划模板');
+              if (tpl === '4on_1off_locked') {
+                commitState((prev) => applyTrainingPlanReset(prev, LOCKED_4ON_1OFF_PLAN));
+                showToast('已无损激活：增肌增力最终锁定版（背/胸/腿/肩臂/休）');
+              } else {
+                commitState((prev) => {
+                  const customUrlMap = new Map(
+                    prev.exercises
+                      .filter((e) => e.customVideoUrl)
+                      .map((e) => [e.id, e.customVideoUrl!])
+                  );
+                  const legacyExercises = DEFAULT_EXERCISES.map((ex) =>
+                    customUrlMap.has(ex.id)
+                      ? { ...ex, customVideoUrl: customUrlMap.get(ex.id) }
+                      : ex
+                  );
+                  return {
+                    ...prev,
+                    exercises: legacyExercises,
+                    settings: {
+                      ...prev.settings,
+                      planTemplate: tpl,
+                      nextDayType: tpl === 'upper_lower' ? 'upper' : 'push',
+                    },
+                  };
+                });
+                showToast('已切换训练计划模板（历史记录 100% 保留）');
+              }
             }}
             onSelectNextDayType={(dt) => handleUpdateSettings({ nextDayType: dt })}
           />

@@ -6,7 +6,7 @@ import type {
   UserProfile,
   WorkoutLog,
 } from '../types/schema';
-import { DEFAULT_EXERCISES } from './exercises';
+import { LOCKED_4ON_1OFF_PLAN, LOCKED_PLAN_EXERCISES } from './activePlan';
 
 export const DEFAULT_USER_PROFILE: UserProfile = {
   weightKg: 74,
@@ -1158,13 +1158,15 @@ export function createSeedAppState(referenceDate: Date = new Date()): AppStateV4
   return {
     schemaVersion: 4,
     userProfile: DEFAULT_USER_PROFILE,
-    exercises: DEFAULT_EXERCISES,
+    activeTrainingPlan: LOCKED_4ON_1OFF_PLAN,
+    exercises: LOCKED_PLAN_EXERCISES,
     workouts,
     activeSession: null,
     nutritionLogs,
     bodyMetrics,
     settings: {
       theme: 'liquid_glass',
+      planTemplate: '4on_1off_locked',
       barWeightKg: 20,
       availablePlatesKg: [20, 15, 10, 5, 2.5, 1.25],
       hapticsEnabled: true,
@@ -1172,7 +1174,7 @@ export function createSeedAppState(referenceDate: Date = new Date()): AppStateV4
       soundEnabled: true,
       currentWeek: 2,
       consecutiveTrainDays: 0,
-      nextDayType: 'push',
+      nextDayType: 'back',
       deloadSelfCheck: [true, true, true],
     },
   };

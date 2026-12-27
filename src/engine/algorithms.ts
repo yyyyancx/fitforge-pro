@@ -1,8 +1,10 @@
+import { buildExercisesFromPlan, LOCKED_4ON_1OFF_PLAN } from '../data/activePlan';
 import { DEFAULT_EXERCISES, SUBSTITUTION_CATALOG } from '../data/exercises';
 import { DEFAULT_USER_PROFILE } from '../data/nutrition';
 import {
   MUSCLE_GROUP_LANDMARKS,
   MUSCLE_METADATA,
+  type ActiveTrainingPlan,
   type AppStateV3,
   type AppStateV4,
   type BodyMetricEntry,
@@ -695,6 +697,10 @@ const CORE_COMPOUND_IDS = [
   'barbell_back_squat',
   'weighted_pullup',
   'romanian_deadlift',
+  'incline_press_paused',
+  'hack_or_highbar_squat',
+  'chest_supported_row_lat',
+  'seated_shoulder_press_fresh',
 ];
 
 function bestE1rmInWorkouts(workouts: WorkoutLog[], exerciseId: string): number | null {
@@ -1096,3 +1102,293 @@ export function migrateFromV3ToV4(
     },
   };
 }
+
+export interface TopBackoffWarmupResult {
+  protocol: string;
+  sets: WarmupSet[];
+  restAfterWarmupSec: number;
+}
+
+/**
+ * 锁定版热身阶梯协议：
+ * - top_backoff: empty×10 → 50%×5 → 75%×3 → 90%×1 → rest 120s
+ * - hypertrophy_stretch: 50%×10 → 75%×5 → rest 60s
+ */
+export function calcTopBackoffWarmup(
+  workingWeightKg: number,
+  stepKg: number = 2.5,
+  barWeightKg: number = 20,
+  progressionType: 'top_backoff' | 'hypertrophy_stretch' = 'top_backoff'
+): TopBackoffWarmupResult {
+  if (progressionType === 'hypertrophy_stretch') {
+    return {
+      protocol: '50%×10 → 75%×5 → rest 60s',
+      sets: [
+        {
+          weightKg: roundToStep(workingWeightKg * 0.5, stepKg),
+          reps: 10,
+          percent: 50,
+          label: '50% 神经激活',
+        },
+        {
+          weightKg: roundToStep(workingWeightKg * 0.75, stepKg),
+          reps: 5,
+          percent: 75,
+          label: '75% 轨迹预载',
+        },
+      ],
+      restAfterWarmupSec: 60,
+    };
+  }
+
+  return {
+    protocol: 'empty×10 → 50%×5 → 75%×3 → 90%×1 → rest 120s',
+    sets: [
+      {
+        weightKg: Math.min(barWeightKg, workingWeightKg),
+        reps: 10,
+        percent: 0,
+        label: '空杆激活',
+      },
+      {
+        weightKg: roundToStep(workingWeightKg * 0.5, stepKg),
+        reps: 5,
+        percent: 50,
+        label: '50% 轨迹建立',
+      },
+      {
+        weightKg: roundToStep(workingWeightKg * 0.75, stepKg),
+        reps: 3,
+        percent: 75,
+        label: '75% 神经预载',
+      },
+      {
+        weightKg: roundToStep(workingWeightKg * 0.9, stepKg),
+        reps: 1,
+        percent: 90,
+        label: '90% 峰值适应',
+      },
+    ],
+    restAfterWarmupSec: 120,
+  };
+}
+
+export interface TopBackoffPrescriptionInput {
+  exercise: ExerciseDef;
+  workouts: WorkoutLog[];
+  barWeightKg?: number;
+}
+
+export interface TopBackoffPrescriptionResult {
+  topSetWeightKg: number;
+  backOffWeightKg: number;
+  backOffSetCount: number;
+  topSetReps: number;
+  backOffReps: number;
+  warmup: TopBackoffWarmupResult;
+  plateauTriggered: boolean;
+  action: 'initial' | 'increase_weight' | 'hold_build_reps' | 'micro_deload_or_swap';
+  reasonZh: string;
+}
+
+/**
+ * 锁定版 top_backoff 处方引擎：
+ * - 1 顶组 + 2 back-off（-10% 经 stepKg 取整）
+ * - plateauTrigger：连续 2 个 5 天微周期顶组重量与次数均无增长 → 触发微减载 -10%（步进取整）或建议切换变式
+ */
+export function calcTopBackoffPrescription(
+  input: TopBackoffPrescriptionInput
+): TopBackoffPrescriptionResult {
+  const { exercise, workouts, barWeightKg = 20 } = input;
+  const step = exercise.stepKg > 0 ? exercise.stepKg : 2.5;
+  const backOffSetCount = Math.max(1, exercise.baseSets - 1);
+
+  const history = workouts
+    .slice()
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map((w) => {
+      const log = w.exerciseLogs.find(
+        (l) => l.exerciseId === exercise.id && !l.substitutedFromId
+      );
+      if (!log) return null;
+      const working = log.sets.filter((s) => s.type === 'working' && s.completed);
+      if (working.length === 0) return null;
+      const topSet = working[0];
+      return { date: w.date, weightKg: topSet.weightKg, reps: topSet.reps, rir: topSet.rir };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+
+  if (history.length === 0) {
+    const topW = roundToStep(exercise.defaultWeightKg, step);
+    const backW = roundToStep(topW * 0.9, step);
+    return {
+      topSetWeightKg: topW,
+      backOffWeightKg: backW,
+      backOffSetCount,
+      topSetReps: exercise.repMin,
+      backOffReps: Math.min(exercise.repMax, exercise.repMin + 2),
+      warmup: calcTopBackoffWarmup(topW, step, barWeightKg, exercise.progressionType ?? 'top_backoff'),
+      plateauTriggered: false,
+      action: 'initial',
+      reasonZh: `初始顶组 ${topW}kg，back-off -10% 为 ${backW}kg × ${backOffSetCount} 组`,
+    };
+  }
+
+  const latest = history[history.length - 1];
+  let plateauTriggered = false;
+  if (history.length >= 2) {
+    const prev = history[history.length - 2];
+    const noWeightGain = latest.weightKg <= prev.weightKg;
+    const noRepGain = latest.reps <= prev.reps;
+    if (noWeightGain && noRepGain) {
+      plateauTriggered = true;
+    }
+  }
+
+  if (plateauTriggered) {
+    const deloadTop = roundToStep(latest.weightKg * 0.9, step);
+    const deloadBack = roundToStep(deloadTop * 0.9, step);
+    const swapHint = exercise.substitutions[0] ? `或切换变式（${exercise.substitutions[0]}）` : '';
+    return {
+      topSetWeightKg: deloadTop,
+      backOffWeightKg: deloadBack,
+      backOffSetCount,
+      topSetReps: exercise.repMin,
+      backOffReps: Math.min(exercise.repMax, exercise.repMin + 2),
+      warmup: calcTopBackoffWarmup(deloadTop, step, barWeightKg, exercise.progressionType ?? 'top_backoff'),
+      plateauTriggered: true,
+      action: 'micro_deload_or_swap',
+      reasonZh: `连续 2 周期顶组无增长 → 触发微减载 -10% 至 ${deloadTop}kg${swapHint}`,
+    };
+  }
+
+  const hitTopCap = latest.reps >= Math.max(exercise.repMin + 2, 7) && latest.rir >= 1;
+  const nextTop = hitTopCap
+    ? roundToStep(latest.weightKg + step, step)
+    : roundToStep(latest.weightKg, step);
+  const nextBack = roundToStep(nextTop * 0.9, step);
+
+  return {
+    topSetWeightKg: nextTop,
+    backOffWeightKg: nextBack,
+    backOffSetCount,
+    topSetReps: hitTopCap ? exercise.repMin : Math.min(exercise.repMax, latest.reps + 1),
+    backOffReps: Math.min(exercise.repMax, exercise.repMin + 2),
+    warmup: calcTopBackoffWarmup(nextTop, step, barWeightKg, exercise.progressionType ?? 'top_backoff'),
+    plateauTriggered: false,
+    action: hitTopCap ? 'increase_weight' : 'hold_build_reps',
+    reasonZh: hitTopCap
+      ? `顶组达标 → 递增至 ${nextTop}kg，back-off -10% 为 ${nextBack}kg`
+      : `维持顶组 ${nextTop}kg 冲刺次数，back-off -10% 为 ${nextBack}kg`,
+  };
+}
+
+export interface MissedDayScheduleResult {
+  nextDayIndex: number;
+  shiftedByDays: number;
+  doubledUp: false;
+  ruleNote: string;
+}
+
+/**
+ * missedDayRule（shift_forward_never_double_up）：
+ * 漏练顺延整个 5 天周期，严禁同一天补练或合并两日主项。
+ */
+export function resolveMissedDaySchedule(
+  currentDayIndex: number,
+  missedDays: number = 1,
+  cycleLengthDays: number = 5
+): MissedDayScheduleResult {
+  const safeCurrent = Math.min(cycleLengthDays, Math.max(1, Math.round(currentDayIndex)));
+  const safeMissed = Math.max(0, Math.round(missedDays));
+  return {
+    nextDayIndex: safeCurrent,
+    shiftedByDays: safeMissed,
+    doubledUp: false,
+    ruleNote:
+      safeMissed > 0
+        ? `周期整体顺延 ${safeMissed} 天，继续执行 Day ${safeCurrent}，严禁补双倍主项。`
+        : `按计划执行 Day ${safeCurrent}。`,
+  };
+}
+
+/**
+ * 校验锁定版训练计划的恢复冲突安全约束：
+ * - 任意训练日不得同时包含重型卧推（bench/incline press）与大重量过顶推举（OHP）
+ * - Day 4 overhead_cable_tricep_ext 组数 <= 5 且 rirTarget === "1-2"
+ */
+export function validateTrainingPlanSafety(plan: ActiveTrainingPlan): {
+  valid: boolean;
+  errors: string[];
+} {
+  const errors: string[] = [];
+  const labels = plan.days.map((d) => d.label);
+  const expected = ['背', '胸', '腿', '肩臂', '休'];
+  if (JSON.stringify(labels) !== JSON.stringify(expected)) {
+    errors.push(`周期标签不匹配：期望 ${expected.join('/')}，实际 ${labels.join('/')}`);
+  }
+
+  const heavyBenchRegex = /(bench|incline_press|flat_db_or_machine_press)/i;
+  const heavyOhpRegex = /(shoulder_press|overhead_press|overhead_db_press|ohp)/i;
+
+  for (const day of plan.days) {
+    if (day.isRestDay) continue;
+    const hasHeavyBench = day.exercises.some(
+      (e) => heavyBenchRegex.test(e.id) || /上斜.*卧推|平板.*卧推/.test(e.name)
+    );
+    const hasHeavyOhp = day.exercises.some(
+      (e) => heavyOhpRegex.test(e.id) || /推举|肩推/.test(e.name)
+    );
+    if (hasHeavyBench && hasHeavyOhp) {
+      errors.push(`Day ${day.dayIndex}（${day.label}）同时包含重型卧推与大重量过顶推举`);
+    }
+  }
+
+  const day4 = plan.days.find((d) => d.dayIndex === 4);
+  const tricepExt = day4?.exercises.find((e) => e.id === 'overhead_cable_tricep_ext');
+  if (!tricepExt) {
+    errors.push('Day 4 缺少 overhead_cable_tricep_ext');
+  } else {
+    if (tricepExt.sets > 5) {
+      errors.push(`Day 4 overhead_cable_tricep_ext 组数超限：${tricepExt.sets} > 5`);
+    }
+    if (tricepExt.rirTarget !== '1-2') {
+      errors.push(`Day 4 overhead_cable_tricep_ext rirTarget 应为 "1-2"，实际为 "${tricepExt.rirTarget}"`);
+    }
+  }
+
+  return { valid: errors.length === 0, errors };
+}
+
+/**
+ * 100% 无损训练计划重置：
+ * 仅替换/重置 activeTrainingPlan、默认动作库（保留既有 customVideoUrl）与 planTemplate/nextDayType；
+ * 绝对不清空、不覆盖 workouts、bodyMetrics、nutritionLogs、userProfile。
+ */
+export function applyTrainingPlanReset(
+  prevState: AppStateV4,
+  plan: ActiveTrainingPlan = LOCKED_4ON_1OFF_PLAN
+): AppStateV4 {
+  const newExercises = buildExercisesFromPlan(plan, prevState.exercises);
+  const firstTrainingDay =
+    plan.days.find((d) => !d.isRestDay && d.code !== 'rest')?.code ?? 'back';
+
+  return {
+    ...prevState,
+    schemaVersion: 4,
+    userProfile: { ...prevState.userProfile },
+    activeTrainingPlan: plan,
+    exercises: newExercises,
+    // 100% 完整保留用户历史数据
+    workouts: prevState.workouts,
+    bodyMetrics: prevState.bodyMetrics,
+    nutritionLogs: prevState.nutritionLogs,
+    activeSession: prevState.activeSession,
+    settings: {
+      ...prevState.settings,
+      planTemplate: '4on_1off_locked',
+      nextDayType: firstTrainingDay as AppStateV4['settings']['nextDayType'],
+    },
+  };
+}
+

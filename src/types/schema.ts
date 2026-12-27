@@ -57,7 +57,16 @@ export type JointId =
   | 'ankle'
   | 'neck';
 
-export type DayType = 'push' | 'pull' | 'legs' | 'upper';
+export type DayType =
+  | 'back'
+  | 'chest'
+  | 'legs'
+  | 'shoulders_arms'
+  | 'push'
+  | 'pull'
+  | 'upper';
+
+export type ProgressionType = 'top_backoff' | 'hypertrophy_stretch';
 
 export type ReadinessStatus = 'REST_SHIFT' | 'RED' | 'YELLOW' | 'GREEN';
 
@@ -102,6 +111,8 @@ export type ExercisePattern =
   | 'rdl'
   | 'leg_press'
   | 'leg_curl'
+  | 'hip_thrust'
+  | 'leg_extension'
   | 'calf_raise'
   | 'crunch';
 
@@ -121,9 +132,14 @@ export interface ExerciseDef {
   restSeconds: number;
   tempo: string;
   targetRir: number;
+  rirTarget?: string;
   stepKg: number;
   defaultWeightKg: number;
   isBodyweightWeighted?: boolean;
+  progressionType?: ProgressionType;
+  setStructure?: string;
+  warmupProtocol?: string;
+  stretchPauseSec?: number;
   stressJoints: JointId[];
   allowLengthenedPartials: boolean;
   cues: [string, string, string];
@@ -240,10 +256,74 @@ export interface BodyMetricEntry {
 }
 
 export type PlanTemplateId =
+  | '4on_1off_locked'
   | '4on_1off_standard'
   | '4on_1off_compact'
   | 'ppl_3day'
   | 'upper_lower';
+
+export interface ActivePlanExercise {
+  id: string;
+  name: string;
+  primaryMuscle: string;
+  secondaryMuscles: string[];
+  sets: number;
+  setStructure?: string;
+  repRange: string;
+  rirTarget: string;
+  restSeconds: number;
+  progressionType: ProgressionType;
+  warmupProtocol: string;
+  executionCue: string;
+  stretchPauseSec: number;
+  substitutions: string[];
+}
+
+export interface RestDayRecoveryTargets {
+  steps: string;
+  sleepHours: string;
+  caloriesKcal: number;
+  proteinG: string;
+}
+
+export interface ActivePlanDay {
+  dayIndex: number;
+  code: DayType | 'rest';
+  label: string;
+  title: string;
+  isRestDay: boolean;
+  exercises: ActivePlanExercise[];
+  recoveryTargets?: RestDayRecoveryTargets;
+}
+
+export interface PlanVolumeTarget {
+  directSetsPerCycle: string;
+  indirectSetsPerCycle: string;
+  mevMavMrv7d: string;
+}
+
+export interface ActiveTrainingPlan {
+  schemaVersion: 4;
+  payloadType: 'active_training_plan_reset';
+  preserveUserHistory: true;
+  programName: string;
+  cycleMode: '4on_1off';
+  cycleLengthDays: number;
+  updatedAt: string;
+  globalRules: {
+    missedDayRule: string;
+    plateauTrigger: string;
+    microLoadUpperKg: [number, number];
+    microLoadLowerKg: [number, number];
+    recoveryConflictPolicy: {
+      forbidHeavyBenchAndOHPSameDay: boolean;
+      capDay4OverheadTricepsSets: number;
+      note: string;
+    };
+    directAndIndirectVolumeTargets: Record<string, PlanVolumeTarget>;
+  };
+  days: ActivePlanDay[];
+}
 
 export interface AppSettings {
   theme: 'liquid_glass' | 'light_high_contrast';
@@ -273,6 +353,7 @@ export interface AppStateV3 {
 export interface AppStateV4 {
   schemaVersion: 4;
   userProfile: UserProfile;
+  activeTrainingPlan?: ActiveTrainingPlan;
   exercises: ExerciseDef[];
   workouts: WorkoutLog[];
   activeSession: ActiveSession | null;
@@ -365,8 +446,11 @@ export const JOINT_LABELS_ZH: Record<JointId, string> = {
 };
 
 export const DAY_TYPE_LABELS: Record<DayType, { short: string; full: string; badge: string }> = {
-  push: { short: '推', full: 'Day 1 推日', badge: '推日 · 主项' },
-  pull: { short: '拉', full: 'Day 2 拉日', badge: '拉日 · 主项' },
-  legs: { short: '腿', full: 'Day 3 腿日', badge: '腿日 · 主项' },
-  upper: { short: '上肢', full: 'Day 4 上肢强化', badge: '上肢 · 弱项' },
+  back: { short: '背', full: 'Day 1 背（背阔+上背+站姿提踵+核心）', badge: 'Day 1 · 背' },
+  chest: { short: '胸', full: 'Day 2 胸（胸+侧束·禁重OHP）', badge: 'Day 2 · 胸' },
+  legs: { short: '腿', full: 'Day 3 腿（深蹲顶组+RDL+臀腿）', badge: 'Day 3 · 腿' },
+  shoulders_arms: { short: '肩臂', full: 'Day 4 肩臂（推举首位+三头封顶5组）', badge: 'Day 4 · 肩臂' },
+  push: { short: '推', full: '推日（旧版）', badge: '推日' },
+  pull: { short: '拉', full: '拉日（旧版）', badge: '拉日' },
+  upper: { short: '上肢', full: '上肢强化（旧版）', badge: '上肢' },
 };

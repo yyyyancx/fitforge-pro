@@ -28,6 +28,8 @@ import {
   calcE1RM,
   calcNextPrescription,
   calcPlatesPerSide,
+  calcTopBackoffPrescription,
+  calcTopBackoffWarmup,
   calcWarmupRamp,
   roundToStep,
 } from '../engine/algorithms';
@@ -68,9 +70,15 @@ export const PLAN_TEMPLATES: {
   compact?: boolean;
 }[] = [
   {
+    id: '4on_1off_locked',
+    name: '增肌增力最终锁定版：练四休一（背/胸/腿/肩臂/休）',
+    desc: '背/胸/腿/肩臂/休（21动作 · top+back-off -10% · Day2禁重OHP · Day4三头封顶5组）',
+    days: ['back', 'chest', 'legs', 'shoulders_arms'],
+  },
+  {
     id: '4on_1off_standard',
-    name: '练四休一 · 增肌增力标准版',
-    desc: 'Push / Pull / Legs / Upper（22动作全覆盖，30天6轮微周期）',
+    name: '练四休一 · 经典 Push/Pull/Legs/Upper',
+    desc: 'Push / Pull / Legs / Upper（22动作经典版，30天6轮微周期）',
     days: ['push', 'pull', 'legs', 'upper'],
   },
   {
@@ -117,13 +125,15 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
   onSelectPlanTemplate,
   onSelectNextDayType,
 }) => {
-  const currentPlanId: PlanTemplateId = state.settings.planTemplate ?? '4on_1off_standard';
+  const currentPlanId: PlanTemplateId = state.settings.planTemplate ?? '4on_1off_locked';
   const currentPlan =
     PLAN_TEMPLATES.find((p) => p.id === currentPlanId) ?? PLAN_TEMPLATES[0];
 
-  const [selectedDay, setSelectedDay] = useState<DayType>(
-    activeSession?.dayType ?? state.settings.nextDayType
-  );
+  const [selectedDay, setSelectedDay] = useState<DayType>(() => {
+    const initial = activeSession?.dayType ?? state.settings.nextDayType;
+    return currentPlan.days.includes(initial) ? initial : currentPlan.days[0];
+  });
+  const [showRestDayCard, setShowRestDayCard] = useState(false);
   const [showWarmup, setShowWarmup] = useState(false);
   const [showPlanList, setShowPlanList] = useState(true);
   const [showPlanModal, setShowPlanModal] = useState(false);
@@ -166,8 +176,30 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
     [featuredExercise, state.workouts, state.userProfile.weightKg, readiness.status]
   );
 
+  const topBackoff = useMemo(
+    () =>
+      featuredExercise.progressionType === 'top_backoff'
+        ? calcTopBackoffPrescription({
+            exercise: featuredExercise,
+            workouts: state.workouts,
+            barWeightKg: state.settings.barWeightKg,
+          })
+        : null,
+    [featuredExercise, state.workouts, state.settings.barWeightKg]
+  );
+
   const workingSets: SetEntry[] = useMemo(() => {
     if (currentExLog) return currentExLog.sets;
+    if (topBackoff) {
+      return Array.from({ length: featuredExercise.baseSets }, (_, i) => ({
+        setNumber: i + 1,
+        type: 'working' as const,
+        weightKg: i === 0 ? topBackoff.topSetWeightKg : topBackoff.backOffWeightKg,
+        reps: i === 0 ? topBackoff.topSetReps : topBackoff.backOffReps,
+        rir: featuredExercise.targetRir,
+        completed: false,
+      }));
+    }
     return Array.from({ length: prescription.targetSets }, (_, i) => ({
       setNumber: i + 1,
       type: 'working' as const,
@@ -177,7 +209,7 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
       rir: prescription.targetRir,
       completed: false,
     }));
-  }, [currentExLog, prescription]);
+  }, [currentExLog, prescription, topBackoff, featuredExercise]);
 
   const currentSetIdx = useMemo(() => {
     const firstIncomplete = workingSets.findIndex((s) => !s.completed);
@@ -199,10 +231,22 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
     state.settings.availablePlatesKg,
   ]);
 
-  const warmupRamp = useMemo(
-    () => calcWarmupRamp(currentSet.weightKg, featuredExercise.stepKg),
-    [currentSet.weightKg, featuredExercise.stepKg]
-  );
+  const warmupRamp = useMemo(() => {
+    if (featuredExercise.progressionType) {
+      return calcTopBackoffWarmup(
+        currentSet.weightKg,
+        featuredExercise.stepKg,
+        state.settings.barWeightKg,
+        featuredExercise.progressionType
+      ).sets;
+    }
+    return calcWarmupRamp(currentSet.weightKg, featuredExercise.stepKg);
+  }, [
+    currentSet.weightKg,
+    featuredExercise.stepKg,
+    featuredExercise.progressionType,
+    state.settings.barWeightKg,
+  ]);
 
   const e1rmTrend = useMemo(() => {
     const targetId = featuredExercise.isMainCompound
@@ -428,30 +472,75 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
 
       {/* Split Day Switcher (Always accessible when not mid-session) */}
       {!activeSession && (
-        <div className="grid grid-cols-4 gap-1.5">
-          {(['push', 'pull', 'legs', 'upper'] as DayType[]).map((dt) => {
-            const active = selectedDay === dt;
-            const inPlan = currentPlan.days.includes(dt);
-            return (
+        <div className="space-y-2">
+          <div
+            className={`grid gap-1.5 ${
+              currentPlanId === '4on_1off_locked' ? 'grid-cols-5' : 'grid-cols-4'
+            }`}
+          >
+            {currentPlan.days.map((dt) => {
+              const active = !showRestDayCard && selectedDay === dt;
+              return (
+                <button
+                  key={dt}
+                  type="button"
+                  onClick={() => {
+                    setShowRestDayCard(false);
+                    setSelectedDay(dt);
+                    onSelectNextDayType(dt);
+                  }}
+                  className={`min-h-[38px] rounded-full px-2 text-xs font-semibold transition ${
+                    active ? 'glass-nav-active text-white' : 'glass-pill text-slate-200'
+                  }`}
+                >
+                  {DAY_TYPE_LABELS[dt].short}
+                </button>
+              );
+            })}
+            {currentPlanId === '4on_1off_locked' && (
               <button
-                key={dt}
                 type="button"
-                onClick={() => {
-                  setSelectedDay(dt);
-                  onSelectNextDayType(dt);
-                }}
+                onClick={() => setShowRestDayCard((v) => !v)}
                 className={`min-h-[38px] rounded-full px-2 text-xs font-semibold transition ${
-                  active
+                  showRestDayCard
                     ? 'glass-nav-active text-white'
-                    : inPlan
-                      ? 'glass-pill text-slate-200'
-                      : 'rounded-full border border-white/10 bg-white/5 text-slate-400'
+                    : 'glass-pill text-emerald-200'
                 }`}
               >
-                {DAY_TYPE_LABELS[dt].short}日
+                休
               </button>
-            );
-          })}
+            )}
+          </div>
+
+          {showRestDayCard && currentPlanId === '4on_1off_locked' && (
+            <div className="glass-card border-emerald-400/35 p-3.5 text-xs text-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-emerald-200">
+                  Day 5 休 · 主动恢复与营养补库
+                </span>
+                <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-200">
+                  练四休一锁定周期
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                <div className="glass-subcard px-2.5 py-1.5">
+                  🚶 日步数：<strong className="text-white">8,000–10,000 步</strong>
+                </div>
+                <div className="glass-subcard px-2.5 py-1.5">
+                  😴 睡眠：<strong className="text-white">7.5–8.0 小时</strong>
+                </div>
+                <div className="glass-subcard px-2.5 py-1.5">
+                  🔥 热量：<strong className="text-amber-200">~1960 kcal</strong>
+                </div>
+                <div className="glass-subcard px-2.5 py-1.5">
+                  🥩 蛋白：<strong className="text-cyan-200">143–149 g</strong>
+                </div>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-300">
+                📌 <strong>漏练铁律</strong>：若因故漏练某日，整个练四休一周期顺延一天，严禁连续补练或合并两日主项。
+              </p>
+            </div>
+          )}
         </div>
       )}
 
@@ -1006,7 +1095,7 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
           <div className="border-t border-white/14 pt-3">
             <div className="mb-2 text-xs font-semibold text-slate-200">查看各分化日动作安排</div>
             <div className="grid grid-cols-4 gap-1.5">
-              {(['push', 'pull', 'legs', 'upper'] as DayType[]).map((dt) => (
+              {currentPlan.days.map((dt) => (
                 <button
                   key={dt}
                   type="button"

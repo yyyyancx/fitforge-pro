@@ -47,6 +47,8 @@ function resolveGroup(pattern: ExercisePattern): 'press' | 'pull' | 'legs' | 'ar
     pattern === 'rdl' ||
     pattern === 'leg_press' ||
     pattern === 'leg_curl' ||
+    pattern === 'hip_thrust' ||
+    pattern === 'leg_extension' ||
     pattern === 'calf_raise'
   ) {
     return 'legs';

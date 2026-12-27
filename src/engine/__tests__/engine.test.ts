@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { LOCKED_4ON_1OFF_PLAN, LOCKED_PLAN_EXERCISES } from '../../data/activePlan';
 import { DEFAULT_EXERCISES, SUBSTITUTION_CATALOG } from '../../data/exercises';
-import { DORM_HYGIENE_RULES, getDayTrackPlan } from '../../data/nutrition';
+import { createSeedAppState, DORM_HYGIENE_RULES, getDayTrackPlan } from '../../data/nutrition';
 import type { WorkoutLog } from '../../types/schema';
 import {
+  applyTrainingPlanReset,
   autoregulateNextSet,
   calcAdaptiveNutritionTargets,
   calcE1RM,
   calcNextPrescription,
   calcPlatesPerSide,
+  calcTopBackoffPrescription,
+  calcTopBackoffWarmup,
   calcWarmupRamp,
   calcWeeklyMuscleVolume,
   compute10DayReview,
@@ -15,9 +19,11 @@ import {
   evaluateDeloadTriggers,
   migrateFromV2ToV3,
   migrateFromV3ToV4,
+  resolveMissedDaySchedule,
   roundToStep,
   validateAppStateV3,
   validateAppStateV4,
+  validateTrainingPlanSafety,
 } from '../algorithms';
 
 const bench = DEFAULT_EXERCISES.find((e) => e.id === 'barbell_bench_press')!;
@@ -542,4 +548,132 @@ describe('FitForge Pro v3.1 Patch B — Schema v3→v4 无损迁移与双轨食�
     }
   });
 });
+
+describe('FitForge Pro 训练计划重置导入包 — 5 项强制验收单测', () => {
+  it('1) days.map(d => d.label) 严格等于 ["背", "胸", "腿", "肩臂", "休"]', () => {
+    expect(LOCKED_4ON_1OFF_PLAN.schemaVersion).toBe(4);
+    expect(LOCKED_4ON_1OFF_PLAN.days.map((d) => d.label)).toEqual(['背', '胸', '腿', '肩臂', '休']);
+    expect(LOCKED_4ON_1OFF_PLAN.days[4].isRestDay).toBe(true);
+    expect(LOCKED_4ON_1OFF_PLAN.days[4].recoveryTargets?.caloriesKcal).toBe(1960);
+  });
+
+  it('2) 任意训练日不得同时包含重型平板/上斜卧推与大重量过顶推举（Day 2 严禁 OHP）', () => {
+    const safety = validateTrainingPlanSafety(LOCKED_4ON_1OFF_PLAN);
+    expect(safety.valid).toBe(true);
+    expect(safety.errors).toEqual([]);
+
+    const day2 = LOCKED_4ON_1OFF_PLAN.days.find((d) => d.dayIndex === 2)!;
+    expect(day2.label).toBe('胸');
+    const hasOhpOnDay2 = day2.exercises.some(
+      (e) => /shoulder_press|overhead_press|ohp/i.test(e.id) || /推举|肩推/.test(e.name)
+    );
+    expect(hasOhpOnDay2).toBe(false);
+  });
+
+  it('3) Day 4 overhead_cable_tricep_ext 组数 <= 5 且 rirTarget === "1-2"', () => {
+    const day4 = LOCKED_4ON_1OFF_PLAN.days.find((d) => d.dayIndex === 4)!;
+    const tricep = day4.exercises.find((e) => e.id === 'overhead_cable_tricep_ext')!;
+    expect(tricep).toBeDefined();
+    expect(tricep.sets).toBeLessThanOrEqual(5);
+    expect(tricep.rirTarget).toBe('1-2');
+  });
+
+  it('4) top_backoff 热身阶梯、back-off -10% 步进取整、plateauTrigger 与 missedDayRule 计算正确', () => {
+    const warmup = calcTopBackoffWarmup(100, 2.5, 20, 'top_backoff');
+    expect(warmup.protocol).toBe('empty×10 → 50%×5 → 75%×3 → 90%×1 → rest 120s');
+    expect(warmup.restAfterWarmupSec).toBe(120);
+    expect(warmup.sets.map((s) => ({ weightKg: s.weightKg, reps: s.reps }))).toEqual([
+      { weightKg: 20, reps: 10 },
+      { weightKg: 50, reps: 5 },
+      { weightKg: 75, reps: 3 },
+      { weightKg: 90, reps: 1 },
+    ]);
+
+    const squat = LOCKED_PLAN_EXERCISES.find((e) => e.id === 'hack_or_highbar_squat')!;
+    const initPresc = calcTopBackoffPrescription({
+      exercise: squat,
+      workouts: [],
+      barWeightKg: 20,
+    });
+    expect(initPresc.topSetWeightKg).toBe(100);
+    expect(initPresc.backOffWeightKg).toBe(90); // -10% 经 2.5kg 取整
+    expect(initPresc.backOffSetCount).toBe(2);
+
+    // plateauTrigger: 连续 2 周期顶组无增长 → 微减载 -10%
+    const stagnantWorkouts: WorkoutLog[] = [
+      {
+        sessionId: 'sq_1',
+        date: '2026-12-15',
+        dayType: 'legs',
+        startedAt: '2026-12-15T10:00:00Z',
+        completedAt: '2026-12-15T11:00:00Z',
+        readinessStatus: 'GREEN',
+        totalVolumeKg: 2100,
+        prCount: 0,
+        exerciseLogs: [
+          {
+            exerciseId: 'hack_or_highbar_squat',
+            sets: [{ setNumber: 1, type: 'working', weightKg: 100, reps: 6, rir: 1, completed: true }],
+          },
+        ],
+      },
+      {
+        sessionId: 'sq_2',
+        date: '2026-12-20',
+        dayType: 'legs',
+        startedAt: '2026-12-20T10:00:00Z',
+        completedAt: '2026-12-20T11:00:00Z',
+        readinessStatus: 'GREEN',
+        totalVolumeKg: 2100,
+        prCount: 0,
+        exerciseLogs: [
+          {
+            exerciseId: 'hack_or_highbar_squat',
+            sets: [{ setNumber: 1, type: 'working', weightKg: 100, reps: 6, rir: 1, completed: true }],
+          },
+        ],
+      },
+    ];
+    const plateauPresc = calcTopBackoffPrescription({
+      exercise: squat,
+      workouts: stagnantWorkouts,
+      barWeightKg: 20,
+    });
+    expect(plateauPresc.plateauTriggered).toBe(true);
+    expect(plateauPresc.action).toBe('micro_deload_or_swap');
+    expect(plateauPresc.topSetWeightKg).toBe(90);
+
+    // missedDayRule: 顺延不补双倍
+    const missed = resolveMissedDaySchedule(2, 1, 5);
+    expect(missed.nextDayIndex).toBe(2);
+    expect(missed.shiftedByDays).toBe(1);
+    expect(missed.doubledUp).toBe(false);
+  });
+
+  it('5) 重置导入后原有 workouts、bodyMetrics、nutritionLogs 数量与内容零变化，且保留 customVideoUrl', () => {
+    const before = createSeedAppState();
+    before.exercises = before.exercises.map((ex) =>
+      ex.id === 'romanian_deadlift'
+        ? { ...ex, customVideoUrl: 'https://www.bilibili.com/video/BV1userCustomRDL' }
+        : ex
+    );
+    const snapshotWorkouts = JSON.stringify(before.workouts);
+    const snapshotMetrics = JSON.stringify(before.bodyMetrics);
+    const snapshotNutrition = JSON.stringify(before.nutritionLogs);
+
+    const after = applyTrainingPlanReset(before, LOCKED_4ON_1OFF_PLAN);
+    expect(after.schemaVersion).toBe(4);
+    expect(after.activeTrainingPlan?.programName).toBe(LOCKED_4ON_1OFF_PLAN.programName);
+    expect(after.workouts).toHaveLength(before.workouts.length);
+    expect(JSON.stringify(after.workouts)).toBe(snapshotWorkouts);
+    expect(after.bodyMetrics).toHaveLength(before.bodyMetrics.length);
+    expect(JSON.stringify(after.bodyMetrics)).toBe(snapshotMetrics);
+    expect(after.nutritionLogs).toHaveLength(before.nutritionLogs.length);
+    expect(JSON.stringify(after.nutritionLogs)).toBe(snapshotNutrition);
+    expect(
+      after.exercises.find((e) => e.id === 'romanian_deadlift')?.customVideoUrl
+    ).toBe('https://www.bilibili.com/video/BV1userCustomRDL');
+  });
+});
+
 
